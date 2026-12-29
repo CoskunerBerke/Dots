@@ -33,6 +33,50 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <script>
+    // Guard against Flutter 3.24 DDC (RequireJS) vs CanvasKit UMD race condition:
+    // canvaskit.js loads concurrently with DDC modules and calls anonymous
+    // `define([], () => CanvasKitInit)` if `define.amd` is visible, hijacking
+    // whichever Dart module finishes loading next.
+    (function () {
+      var realDefine;
+      function isFlutterWasmGlueScript() {
+        var cs = document.currentScript;
+        var src = cs && cs.src ? cs.src : '';
+        return /(?:^|\/)(?:canvaskit|skwasm)\.js(?:[?#]|$)/i.test(src);
+      }
+      function guardedDefine(name, deps, callback) {
+        if (isFlutterWasmGlueScript()) {
+          return;
+        }
+        if (
+          arguments.length === 2 &&
+          Array.isArray(name) &&
+          name.length === 0 &&
+          typeof deps === 'function'
+        ) {
+          var src = String(deps);
+          if (src.length < 100 && /CanvasKitInit/.test(src)) {
+            return;
+          }
+        }
+        return realDefine.apply(this, arguments);
+      }
+      Object.defineProperty(window, 'define', {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          if (isFlutterWasmGlueScript()) {
+            return undefined;
+          }
+          return realDefine ? guardedDefine : undefined;
+        },
+        set: function (fn) {
+          realDefine = fn;
+        },
+      });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
