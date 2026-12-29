@@ -255,7 +255,6 @@ class TactileDockAction extends StatelessWidget {
               borderColor: accentGlow
                   ? DotsColors.hintGlow.withOpacity(0.55)
                   : DotsColors.pillBorder,
-              tooltip: label,
               semanticLabel: label,
               onPressed: onPressed,
               child: Icon(

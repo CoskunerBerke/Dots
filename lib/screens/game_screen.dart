@@ -349,8 +349,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            SafeArea(
-              child: Center(
+            ExcludeSemantics(
+              excluding: _showVictoryOverlay && _controller.isCompleted,
+              child: SafeArea(
+                child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
                   child: Padding(
@@ -460,6 +462,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+              ),
               ),
             ),
 

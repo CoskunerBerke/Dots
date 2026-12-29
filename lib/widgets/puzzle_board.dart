@@ -1273,19 +1273,17 @@ class _PuzzleBoardPainter extends CustomPainter {
         canvas.drawLine(a, b, segPaint);
       }
 
-      // 5c: Delicate silk inner top specular highlight
-      canvas.save();
-      canvas.translate(0, -strokeWidth * 0.16);
+      // 5c: Soft volumetric satin core (no harsh center stripe on vertical turns)
       canvas.drawPath(
         fullPath,
         Paint()
-          ..color = Colors.white.withOpacity(0.24)
+          ..color = Colors.white.withOpacity(0.09)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth * 0.25
+          ..strokeWidth = strokeWidth * 0.16
           ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.0),
       );
-      canvas.restore();
     }
 
     // 5d: Soft magnetic halo around the leading ribbon head while dragging
@@ -1455,23 +1453,41 @@ class _PuzzleBoardPainter extends CustomPainter {
           ),
       );
 
-      // Subtle glossy top highlight rim (clay/painted-wood tactility)
+      // Subtle top-only sunlit sheen & delicate top bevel rim (no horizontal line across center)
       canvas.save();
       canvas.clipRRect(faceRRect);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            faceRect.left + 1.5,
-            faceRect.top + 1.2,
-            faceRect.width - 3.0,
-            faceRect.height * 0.42,
-          ),
-          Radius.circular(cornerRadius * 0.85),
-        ),
+      final Rect topSheenRect = Rect.fromLTWH(
+        faceRect.left,
+        faceRect.top,
+        faceRect.width,
+        faceRect.height * 0.24,
+      );
+      canvas.drawRect(
+        topSheenRect,
         Paint()
-          ..color = DotsColors.tileHighlight
+          ..shader = ui.Gradient.linear(
+            topSheenRect.topCenter,
+            topSheenRect.bottomCenter,
+            <Color>[
+              Colors.white.withOpacity(0.20),
+              Colors.white.withOpacity(0.0),
+            ],
+          ),
+      );
+      canvas.clipRect(
+        Rect.fromLTWH(
+          faceRect.left,
+          faceRect.top,
+          faceRect.width,
+          cornerRadius * 0.55,
+        ),
+      );
+      canvas.drawRRect(
+        faceRRect.deflate(0.9),
+        Paint()
+          ..color = Colors.white.withOpacity(0.30)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
+          ..strokeWidth = 1.4,
       );
       canvas.restore();
 

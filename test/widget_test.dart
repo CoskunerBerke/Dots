@@ -348,4 +348,72 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await sound.dispose();
   });
+
+  testWidgets('Top SEVİYE pill is dead-center and modal rapid double-taps never pop root route', (
+    WidgetTester tester,
+  ) async {
+    const Size mobileSize = Size(430, 860);
+    tester.view.physicalSize = mobileSize;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(
+        controller: controller,
+        soundEngine: sound,
+        surfaceSize: mobileSize,
+      ),
+    );
+    await tester.pump();
+
+    // Verify SEVİYE 1 pill sits symmetrically dead-center above the board
+    final Rect pillRect =
+        tester.getRect(find.byKey(const ValueKey<String>('hud_level_pill')));
+    final Rect boardRect =
+        tester.getRect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')));
+    expect((pillRect.center.dx - boardRect.center.dx).abs(), lessThanOrEqualTo(1.5));
+
+    // Open Level Picker: verify Endless buttons fit cleanly inside 430x860 viewport
+    await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final Rect endlessRect =
+        tester.getRect(find.byKey(const ValueKey<String>('endless_size_4')));
+    expect(endlessRect.bottom, lessThanOrEqualTo(mobileSize.height));
+
+    // Rapid double-tap on level card must NEVER pop root GameScreen
+    final Finder level3 = find.byKey(const ValueKey<String>('level_card_3'));
+    await tester.tap(level3);
+    await tester.tap(level3, warnIfMissed: false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('SEVİYE 3'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
+
+    // Rapid double-tap on How-to-Play close button must NEVER pop root GameScreen
+    await tester.tap(find.byKey(const ValueKey<String>('hud_help_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final Finder closeBtn =
+        find.byKey(const ValueKey<String>('how_to_play_close_btn'));
+    await tester.tap(closeBtn);
+    await tester.tap(closeBtn, warnIfMissed: false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('SEVİYE 3'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
 }

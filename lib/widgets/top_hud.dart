@@ -31,11 +31,24 @@ class DotsTopHud extends StatelessWidget {
 
     return Row(
       children: <Widget>[
-        _QuietIconPill(
-          key: const ValueKey<String>('hud_levels_btn'),
-          icon: Icons.grid_view_rounded,
-          tooltip: DotsCopy.levelsTitle,
-          onTap: onOpenLevelPicker,
+        // Symmetric 2-icon left cluster so SEVİYE N sits mathematically centered
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _QuietIconPill(
+              key: const ValueKey<String>('hud_levels_btn'),
+              icon: Icons.grid_view_rounded,
+              tooltip: DotsCopy.levelsTitle,
+              onTap: onOpenLevelPicker,
+            ),
+            const SizedBox(width: 6),
+            _QuietIconPill(
+              key: const ValueKey<String>('hud_help_btn'),
+              icon: Icons.help_outline_rounded,
+              tooltip: DotsCopy.howToPlayTitle,
+              onTap: onOpenHowToPlay,
+            ),
+          ],
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -89,6 +102,7 @@ class DotsTopHud extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
+        // Symmetric 2-icon right cluster
         Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -114,13 +128,6 @@ class DotsTopHud extends StatelessWidget {
                   : DotsCopy.hapticsOffTooltip,
               active: controller.hapticsEnabled,
               onTap: onToggleHaptics,
-            ),
-            const SizedBox(width: 6),
-            _QuietIconPill(
-              key: const ValueKey<String>('hud_help_btn'),
-              icon: Icons.help_outline_rounded,
-              tooltip: DotsCopy.howToPlayTitle,
-              onTap: onOpenHowToPlay,
             ),
           ],
         ),

@@ -88,7 +88,10 @@ class HowToPlaySheet extends StatelessWidget {
               faceColor: DotsColors.primaryCtaFace,
               lipColor: DotsColors.primaryCtaLip,
               borderColor: null,
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () {
+                Navigator.of(context)
+                    .popUntil((Route<dynamic> route) => route.isFirst);
+              },
               child: Text(
                 DotsCopy.understoodCta,
                 style: DotsTypography.body(
