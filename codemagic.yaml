@@ -4,10 +4,19 @@
 # Required Codemagic dashboard setup (see docs/STORE_RELEASE_GUIDE.md):
 # 1. Teams / Integrations -> App Store Connect -> create integration named:
 #      codemagic_app_store_connect
-# 2. Environment variables group `google_play_credentials` (for Android):
-#      GCLOUD_SERVICE_ACCOUNT_CREDENTIALS  (Google Play service account JSON)
-#    and upload Android keystore reference named:
-#      connectgames_dots_keystore
+#    AND configure iOS Code Signing Identities (Automatic signing via App Store
+#    Connect API or uploaded Distribution Certificate + Provisioning Profile).
+# 2. Replace `APP_STORE_APPLE_ID` below with your numeric Apple ID from
+#    App Store Connect -> App Information -> Apple ID.
+# 3. For Android:
+#    - Upload Android keystore reference named: connectgames_dots_keystore
+#    - Create environment group `google_play_credentials` with:
+#        GCLOUD_SERVICE_ACCOUNT_CREDENTIALS (Play Console service account JSON)
+#    - Note: First `.aab` upload to Google Play MUST be done manually via the
+#      Play Console web UI before automated track uploads work.
+#    - Note: `linux_x2` is a paid Codemagic instance; on the free tier (500
+#      Mac mini M2 minutes/month), you may switch `android-release` to
+#      `instance_type: mac_mini_m2`.
 
 workflows:
   ios-release:
@@ -24,11 +33,19 @@ workflows:
         BUNDLE_ID: "com.connectgames.dots"
         XCODE_WORKSPACE: "ios/Runner.xcworkspace"
         XCODE_SCHEME: "Runner"
-        APP_STORE_APPLE_ID: 0000000000 # Replace with numeric Apple ID from App Store Connect
-      flutter: 3.24.0
-      xcode: latest
+        APP_STORE_APPLE_ID: "REPLACE_WITH_APPLE_ID"
+      flutter: stable
+      # Pinned to a tested modern Xcode; review Apple's UIScene lifecycle
+      # requirements before moving to Xcode 27+.
+      xcode: 16.4
       cocoapods: default
     scripts:
+      - name: Validate App Store Apple ID configuration
+        script: |
+          if [ -z "$APP_STORE_APPLE_ID" ] || [ "$APP_STORE_APPLE_ID" = "REPLACE_WITH_APPLE_ID" ]; then
+            echo "ERROR: Set APP_STORE_APPLE_ID in codemagic.yaml to your numeric App Store Connect Apple ID." >&2
+            exit 1
+          fi
       - name: Install Flutter dependencies
         script: |
           flutter pub get
@@ -44,10 +61,29 @@ workflows:
           xcode-project use-profiles
       - name: Build signed IPA for App Store / TestFlight
         script: |
-          BUILD_NUMBER=$(($(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0) + 1))
+          set -e
+          ERR_FILE=$(mktemp)
+          set +e
+          LATEST_BUILD=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>"$ERR_FILE")
+          STATUS=$?
+          set -e
+          if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
+            NEXT_BUILD=$((LATEST_BUILD + 1))
+          elif grep -qiE "no builds|not found|empty" "$ERR_FILE"; then
+            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          else
+            echo "ERROR: Failed to query TestFlight build number (status=$STATUS):" >&2
+            cat "$ERR_FILE" >&2
+            exit 1
+          fi
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
+            NEXT_BUILD=$FLOOR_BUILD
+          fi
+          echo "Using iOS build number: $NEXT_BUILD"
           flutter build ipa --release \
             --build-name=1.0.0 \
-            --build-number=$BUILD_NUMBER \
+            --build-number="$NEXT_BUILD" \
             --export-options-plist=/Users/builder/export_options.plist
     artifacts:
       - build/ios/ipa/*.ipa
@@ -63,6 +99,8 @@ workflows:
 
   android-release:
     name: Dots Android Release (Google Play AAB & APK)
+    # Note: `linux_x2` requires a paid Codemagic plan; switch to `mac_mini_m2`
+    # to build within the free-tier monthly quota.
     instance_type: linux_x2
     max_build_duration: 60
     environment:
@@ -72,11 +110,16 @@ workflows:
         - google_play_credentials
       vars:
         PACKAGE_NAME: "com.connectgames.dots"
-      flutter: 3.24.0
+      flutter: stable
       java: 17
     scripts:
       - name: Configure Android key.properties from Codemagic keystore
         script: |
+          if [ -z "$CM_KEYSTORE_PATH" ] || [ ! -f "$CM_KEYSTORE_PATH" ] || \
+             [ -z "$CM_KEYSTORE_PASSWORD" ] || [ -z "$CM_KEY_PASSWORD" ] || [ -z "$CM_KEY_ALIAS" ]; then
+            echo "ERROR: Missing Codemagic Android keystore environment variables (connectgames_dots_keystore)." >&2
+            exit 1
+          fi
           cat > "$CM_BUILD_DIR/android/key.properties" <<EOF
           storePassword=$CM_KEYSTORE_PASSWORD
           keyPassword=$CM_KEY_PASSWORD
@@ -92,13 +135,34 @@ workflows:
           flutter test
       - name: Build signed App Bundle (AAB) and APK
         script: |
-          BUILD_NUMBER=$(($(google-play get-latest-build-number --package-name "$PACKAGE_NAME" --tracks=internal || echo 0) + 1))
+          set -e
+          ERR_FILE=$(mktemp)
+          set +e
+          LATEST_BUILD=$(google-play get-latest-build-number \
+            --package-name "$PACKAGE_NAME" \
+            --tracks=internal,alpha,beta,production 2>"$ERR_FILE")
+          STATUS=$?
+          set -e
+          if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
+            NEXT_BUILD=$((LATEST_BUILD + 1))
+          elif grep -qiE "no builds|not found|no releases|0 builds" "$ERR_FILE"; then
+            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          else
+            echo "ERROR: Failed to query Google Play build number (status=$STATUS):" >&2
+            cat "$ERR_FILE" >&2
+            exit 1
+          fi
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
+            NEXT_BUILD=$FLOOR_BUILD
+          fi
+          echo "Using Android versionCode: $NEXT_BUILD"
           flutter build appbundle --release \
             --build-name=1.0.0 \
-            --build-number=$BUILD_NUMBER
+            --build-number="$NEXT_BUILD"
           flutter build apk --release \
             --build-name=1.0.0 \
-            --build-number=$BUILD_NUMBER
+            --build-number="$NEXT_BUILD"
     artifacts:
       - build/app/outputs/bundle/release/*.aab
       - build/app/outputs/flutter-apk/*.apk

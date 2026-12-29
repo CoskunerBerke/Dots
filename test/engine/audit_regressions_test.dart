@@ -543,5 +543,28 @@ void main() {
         expect(ctrl.elapsedSeconds, 0);
       });
     });
+
+    test('P3-M2: clearTimerPause unblocks first-gesture timer start without starting clock early', () {
+      fakeAsync((async) {
+        final ctrl = GameController(autoStartTimer: false);
+        addTearDown(ctrl.dispose);
+
+        // Simulate studio splash pausing while autoStartTimer is false.
+        ctrl.pauseTimer();
+        expect(ctrl.isTimerRunning, isFalse);
+
+        // Splash ends: clearTimerPause must NOT start timer prematurely.
+        ctrl.clearTimerPause();
+        expect(ctrl.isTimerRunning, isFalse);
+        async.elapse(const Duration(seconds: 3));
+        expect(ctrl.elapsedSeconds, 0);
+
+        // Player's first gesture now starts the clock cleanly!
+        expect(ctrl.tapCell(const GridCoord(0, 1)), MoveOutcome.advanced);
+        expect(ctrl.isTimerRunning, isTrue);
+        async.elapse(const Duration(seconds: 2));
+        expect(ctrl.elapsedSeconds, 2);
+      });
+    });
   });
 }

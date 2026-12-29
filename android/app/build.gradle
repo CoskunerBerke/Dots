@@ -11,30 +11,55 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 
+def storeFilePath = keystoreProperties.getProperty("storeFile")?.trim()
+def storePasswordValue = keystoreProperties.getProperty("storePassword")?.trim()
+def keyAliasValue = keystoreProperties.getProperty("keyAlias")?.trim()
+def keyPasswordValue = keystoreProperties.getProperty("keyPassword")?.trim()
+def resolvedStoreFile = storeFilePath ? file(storeFilePath) : null
+
 def hasReleaseKeystore = keystorePropertiesFile.exists() &&
-    keystoreProperties.getProperty("storeFile")?.trim() &&
-    keystoreProperties.getProperty("storePassword")?.trim() &&
-    keystoreProperties.getProperty("keyAlias")?.trim() &&
-    keystoreProperties.getProperty("keyPassword")?.trim()
+    storeFilePath &&
+    storePasswordValue &&
+    keyAliasValue &&
+    keyPasswordValue &&
+    resolvedStoreFile != null &&
+    resolvedStoreFile.exists()
+
+def isReleaseBuildTask = gradle.startParameter.taskNames.any { task ->
+    def lower = task.toLowerCase(java.util.Locale.ROOT)
+    lower.contains("release") || lower.contains("bundle")
+}
+def isCiEnvironment = System.getenv("CI")?.equalsIgnoreCase("true") == true
+def allowDebugReleaseSigning =
+    (findProperty("allowDebugReleaseSigning")?.toString()?.equalsIgnoreCase("true") == true) &&
+    !isCiEnvironment
+
+if (isReleaseBuildTask && !hasReleaseKeystore && !allowDebugReleaseSigning) {
+    throw new GradleException(
+        "Missing or incomplete release signing config (android/key.properties or keystore file). " +
+        "Copy android/key.properties.example to android/key.properties and configure your upload keystore, " +
+        "or pass -PallowDebugReleaseSigning=true for local unsigned testing."
+    )
+}
 
 android {
     namespace = "com.connectgames.dots"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = "17"
     }
 
     defaultConfig {
         applicationId = "com.connectgames.dots"
         minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -42,18 +67,16 @@ android {
     signingConfigs {
         if (hasReleaseKeystore) {
             release {
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+                storeFile = resolvedStoreFile
+                storePassword = storePasswordValue
             }
         }
     }
 
     buildTypes {
         release {
-            // Uses android/key.properties when present; falls back to debug
-            // keys locally so unsigned `flutter run --release` still works.
             signingConfig = hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }

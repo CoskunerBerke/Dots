@@ -6,11 +6,12 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 
 ## Hazır Olan Teknik Altyapı
 - **Bundle ID / Application ID:** `com.connectgames.dots` (Android & iOS uyumlu)
+- **Android Hedef SDK & Araç Zinciri:** `compileSdk = 36`, `targetSdk = 36` (Google Play 2026 API 36 zorunluluğuna uyumlu), Java 17, AGP `8.9.1`, Kotlin `2.1.10`, Gradle `8.11.1`
 - **Apple Gizlilik Manifestosu:** `ios/Runner/PrivacyInfo.xcprivacy` (`NSPrivacyAccessedAPICategoryUserDefaults` / `CA92.1` Xcode projesine kayıtlı)
 - **İhracat Şifreleme Beyanı:** `ios/Runner/Info.plist` içinde `ITSAppUsesNonExemptEncryption = false` tanımlı
-- **Çevrimdışı Paketli Fontlar:** `assets/fonts/` içinde OFL lisanslı **Fredoka** ve **Nunito** statik `.ttf` dosyaları (uçak modunda sıfır gecikme)
-- **Bulut CI/CD:** `codemagic.yaml` içinde `ios-release` (Mac mini M2 → TestFlight/App Store) ve `android-release` (`.aab` & `.apk` → Google Play) hazır
-- **Gizlilik Politikası:** `docs/PRIVACY_POLICY.html` (Türkçe + İngilizce, GitHub Pages'e doğrudan yüklenmeye hazır)
+- **Çevrimdışı Paketli Fontlar & Sıfır İnternet İzni:** `assets/fonts/` içinde OFL lisanslı **Fredoka** ve **Nunito** statik `.ttf` dosyaları; Android release manifestinde gereksiz `INTERNET` izni yok
+- **Bulut CI/CD:** `codemagic.yaml` içinde `ios-release` (Mac mini M2 → TestFlight/App Store, Flutter `stable`, Xcode `16.4`) ve `android-release` (`.aab` & `.apk` → Google Play) hazır
+- **Gizlilik Politikası:** `docs/PRIVACY_POLICY.html` (Türkçe + İngilizce, GitHub Pages'e doğrudan yüklenmeye hazır) + uygulama içi `Nasıl Oynanır → Gizlilik Politikası` ekranı
 
 ---
 
@@ -20,61 +21,74 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 3. Hesap onaylandıktan sonra (genellikle 24–48 saat) [App Store Connect](https://appstoreconnect.apple.com) paneline giriş yapın:
    - **Certificates, Identifiers & Profiles → Identifiers** bölümünden `com.connectgames.dots` Bundle ID'sini oluşturun.
    - **Apps → + → New App** ile **Dots** (iOS, Primary Language: Turkish, Bundle ID: `com.connectgames.dots`, SKU: `connectgames-dots-001`) kaydını açın.
-   - Oluşturulan uygulamanın **App Information → Apple ID** (10 haneli sayı) değerini not edin ve `codemagic.yaml` içindeki `APP_STORE_APPLE_ID` alanına yazın.
-4. **App Store Connect API Key** oluşturun (Codemagic'in otomatik imzalama ve TestFlight yüklemesi için):
+   - Oluşturulan uygulamanın **App Information → Apple ID** (10 haneli sayı) değerini not edin ve `codemagic.yaml` içindeki `APP_STORE_APPLE_ID: "REPLACE_WITH_APPLE_ID"` alanına tırnak içinde yazın.
+   - **TestFlight → Internal Testing** bölümünden **`Internal Testers`** adında bir test grubu oluşturup kendi Apple Kimliğinizi ekleyin (Codemagic `beta_groups: [Internal Testers]` ile doğrudan bu gruba dağıtır).
+4. **App Store Connect API Key** oluşturun:
    - **Users and Access → Integrations → App Store Connect API → Generate API Key** (Role: **App Manager**).
-   - **Issuer ID**, **Key ID** ve indirilen `.p8` dosyasını güvenli bir yerde saklayın.
+   - **Issuer ID**, **Key ID** ve indirilen `.p8` dosyasını güvenli bir yerde saklayın (`.p8` dosyaları `.gitignore` içindedir, asla GitHub'a göndermeyin).
 
 ---
 
 ## Adım 2 — Google Play Console Hesabı ve Android İmza Anahtarı
 1. [Google Play Console](https://play.google.com/console) üzerinden geliştirici hesabı oluşturun (tek seferlik 25 USD).
 2. Yeni uygulama oluşturun: Ad **Dots**, Varsayılan dil **Türkçe**, Tür **Oyun**, Ücretsiz.
-3. Windows PowerShell'de tek seferlik Android yükleme anahtarını (keystore) üretin (JDK kurulu değilse Java 17/Temurin kurun):
+3. Windows PowerShell'de tek seferlik Android yükleme anahtarını (keystore) üretin (JDK 17 kurulu değilse Adoptium Temurin 17 kurun):
    ```powershell
    keytool -genkey -v -keystore android/upload-keystore.jks `
      -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
    ```
 4. `android/key.properties.example` dosyasını `android/key.properties` olarak kopyalayıp kendi şifrelerinizi yazın.
-   - **Önemli:** `android/key.properties` ve `*.jks` dosyaları `.gitignore` içindedir; asla GitHub'a göndermeyin ve `upload-keystore.jks` dosyasının yedek kopyasını güvenli bir yerde saklayın!
-5. Yerel signed `.aab` test derlemesi (isteğe bağlı):
-   ```powershell
-   flutter build appbundle --release
-   ```
+   - **Önemli:** Release derlemeleri `android/key.properties` ve geçerli `.jks` dosyası olmadan bilerek hata verir (yanlışlıkla debug-imzalı `.aab` üretilmesini önler). Yerel imzasız test için yalnızca `-PallowDebugReleaseSigning=true` bayrağı kullanılabilir.
+   - `android/key.properties` ve `*.jks` dosyaları `.gitignore` içindedir; `upload-keystore.jks` dosyasının yedek kopyasını güvenli bir bulut/USB kasasında saklayın!
+5. **Önemli — İlk `.aab` Yüklemesi Manuel Yapılmalıdır:**
+   - Google Play Developer API, bir uygulama için **ilk `.aab` paketi Google Play Console web arayüzünden (Internal Testing) manuel olarak yüklenmeden** otomatik CI yüklemelerini kabul etmez.
+   - İlk imzalı `.aab` dosyasını ister yerelden (`flutter build appbundle --release`), ister Codemagic `android-release` çıktılarından (Artifacts) indirerek Play Console → **Testing → Internal testing** ekranına bir kez manuel yükleyin.
+6. **Google Play Service Account Yetkisi:**
+   - Google Cloud Console'da Service Account JSON anahtarını oluşturduktan sonra Google Play Console → **Users and permissions → Invite new users** bölümünden bu service account e-postasını ekleyin ve **Dots** uygulaması için **Releases (Internal / Testing / Production)** izinlerini açıkça tanımlayın.
 
 ---
 
 ## Adım 3 — Gizlilik Politikasını GitHub Pages ile Ücretsiz Yayınlayın
 Apple ve Google mağaza formları herkese açık bir HTTPS Gizlilik Politikası URL'si ister:
-1. Projeyi GitHub'a yeni bir repository olarak gönderin:
+1. `docs/PRIVACY_POLICY.html` içindeki `support@connectgames.studio` adresini kendi gerçek destek e-postanızla güncelleyin.
+2. Projeyi GitHub'a yeni bir repository olarak gönderin:
    ```powershell
    git remote add origin https://github.com/<kullanici-adiniz>/dots.git
    git branch -M main
    git push -u origin main
    ```
-2. GitHub repo ayarlarından **Settings → Pages → Source: Deploy from a branch (`main` / `/docs`)** seçeneğini etkinleştirin.
-3. ~1 dakika sonra politikanız şu adreste yayında olur:
+3. GitHub repo ayarlarından **Settings → Pages → Source: Deploy from a branch (`main` / `/docs`)** seçeneğini etkinleştirin.
+4. ~1 dakika sonra politikanız şu adreste yayında olur:
    `https://<kullanici-adiniz>.github.io/dots/PRIVACY_POLICY.html`
-4. `docs/PRIVACY_POLICY.html` içindeki `support@connectgames.studio` adresini kendi gerçek destek e-postanızla güncelleyin ve bu URL'yi hem App Store Connect hem Google Play Console gizlilik alanlarına yapıştırın.
+5. Bu URL'yi hem App Store Connect hem Google Play Console gizlilik alanlarına yapıştırın.
 
 ---
 
 ## Adım 4 — Codemagic ile Mac'siz iOS & Android Derleme
-1. [Codemagic.io](https://codemagic.io) hesabınızı GitHub ile bağlayın (ücretsiz planda aylık 500 Mac mini M2 dakikası bulunur) ve `dots` deposunu seçin.
-2. **iOS Kurulumu:**
+1. [Codemagic.io](https://codemagic.io) hesabınızı GitHub ile bağlayın (ücretsiz planda aylık 500 **Mac mini M2** dakikası bulunur) ve `dots` deposunu seçin.
+2. **iOS Kurulumu (`ios-release`):**
    - **Teams → Integrations → App Store Connect** bölümüne `codemagic_app_store_connect` adıyla API Key (`.p8`, Key ID, Issuer ID) bilgilerinizi ekleyin.
-   - Codemagic otomatik olarak Distribution sertifikası ve Provisioning Profile oluşturup `ios-release` akışında `.ipa` dosyasını imzalar ve doğrudan **TestFlight**'a yükler.
-3. **Android Kurulumu:**
-   - **Team / App Settings → Code signing identities → Android keystores** bölümüne `upload-keystore.jks` dosyanızı `connectgames_dots_keystore` referans adıyla yükleyin.
-   - Google Cloud Console'dan oluşturduğunuz Play Console Service Account JSON dosyasını `google_play_credentials` grubunda `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` ortam değişkeni olarak ekleyin.
+   - **Teams → Code signing identities** bölümünde iOS **Automatic code signing** için App Store Connect bağlantısını doğrulayın (veya kendi Apple Distribution sertifikanızı + `com.connectgames.dots` App Store Provisioning Profile dosyanızı ekleyin — yalnızca API anahtarı eklemek yetmez, imzalama kimliğinin aktif olması gerekir).
+   - `codemagic.yaml` içinde `xcode: 16.4` sabitlenmiştir (ileride Xcode 27+ sürümüne geçerken Apple'ın `UIScene` yaşam döngüsü göçünü kontrol edin).
+3. **Android Kurulumu (`android-release`):**
+   - **Teams → Code signing identities → Android keystores** bölümüne `upload-keystore.jks` dosyanızı `connectgames_dots_keystore` referans adıyla yükleyin.
+   - **Environment variables** altında `google_play_credentials` grubunu oluşturup Play Console Service Account JSON içeriğini `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` değişkenine ekleyin.
+   - **Ücretsiz Plan Notu:** `codemagic.yaml` içindeki `linux_x2` makinesi ücretli Codemagic planlarında açılır; ücretsiz planda aylık 500 Mac mini M2 dakikanızdan yararlanmak için `android-release` altındaki `instance_type` değerini `mac_mini_m2` yapabilirsiniz.
 4. Codemagic'te **`ios-release`** ve **`android-release`** workflow'larını başlatın.
 
 ---
 
 ## Adım 5 — iPhone'da TestFlight ile Kurulum ve Mağaza Gönderimi
 1. `ios-release` tamamlandıktan 5–15 dakika sonra App Store Connect → **TestFlight** sekmesinde `1.0.0` sürümü görünür.
-2. iPhone'unuza **TestFlight** uygulamasını indirip **Internal Testers** grubundaki davetle **Dots** oyununu anında telefonunuza kurup gerçek haptik, ses ve dokunmatik akışı test edin.
+2. iPhone'unuza **TestFlight** uygulamasını indirip **`Internal Testers`** davetiyle **Dots** oyununu anında telefonunuza kurup gerçek haptik, ses ve dokunmatik akışı test edin.
 3. **Mağaza Görselleri & Bilgiler:**
-   - `App Store Connect` (iPhone 6.7" & 6.5" ekran görüntüleri, 1024×1024 uygulama ikonu, yaş derecelendirmesi **4+**, Gizlilik → **Data Not Collected**).
-   - `Google Play Console` (512×512 ikon, 1024×500 özellik grafiği, Data Safety → **No data collected or shared**, İçerik Derecelendirmesi → **PEGI 3 / Herkes**).
-4. Son kontroller tamamsa **Submit for Review** (Apple) ve **Production / Closed Testing** (Google Play) ile yayına alın!
+   - **App Store Connect:**
+     - **iPhone 6.7" / 6.9"** ekran görüntüleri
+     - **iPad 13"** ekran görüntüleri (`TARGETED_DEVICE_FAMILY = "1,2"` hem iPhone hem iPad desteklediği için Apple tarafından zorunludur!)
+     - 1024×1024 opak uygulama ikonu (`assets/branding/dots_app_icon_1024.png` — projeye gömülü)
+     - Yaş derecelendirmesi **4+**, App Privacy → **Data Not Collected**
+   - **Google Play Console:**
+     - 512×512 ikon, 1024×500 özellik grafiği, telefon ekran görüntüleri
+     - Data Safety → **No data collected or shared**
+     - İçerik Derecelendirmesi → **PEGI 3 / Herkes**
+4. Son kontroller tamamsa **Submit for Review** (Apple) ve **Closed Testing / Production** (Google Play) ile yayına alın!

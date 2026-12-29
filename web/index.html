@@ -40,6 +40,7 @@
     // whichever Dart module finishes loading next.
     (function () {
       var realDefine;
+      var wrappedDefine;
       function isFlutterWasmGlueScript() {
         var cs = document.currentScript;
         var src = cs && cs.src ? cs.src : '';
@@ -62,6 +63,31 @@
         }
         return realDefine.apply(this, arguments);
       }
+      function createDefineProxy(targetFn) {
+        if (typeof Proxy === 'undefined') {
+          return guardedDefine;
+        }
+        return new Proxy(guardedDefine, {
+          get: function (_, prop) {
+            if (prop === 'amd' && isFlutterWasmGlueScript()) {
+              return undefined;
+            }
+            return Reflect.get(targetFn, prop, targetFn);
+          },
+          set: function (_, prop, value) {
+            return Reflect.set(targetFn, prop, value, targetFn);
+          },
+          deleteProperty: function (_, prop) {
+            return Reflect.deleteProperty(targetFn, prop);
+          },
+          has: function (_, prop) {
+            if (prop === 'amd' && isFlutterWasmGlueScript()) {
+              return false;
+            }
+            return Reflect.has(targetFn, prop);
+          },
+        });
+      }
       Object.defineProperty(window, 'define', {
         configurable: true,
         enumerable: true,
@@ -69,10 +95,11 @@
           if (isFlutterWasmGlueScript()) {
             return undefined;
           }
-          return realDefine ? guardedDefine : undefined;
+          return wrappedDefine;
         },
         set: function (fn) {
           realDefine = fn;
+          wrappedDefine = typeof fn === 'function' ? createDefineProxy(fn) : fn;
         },
       });
     })();

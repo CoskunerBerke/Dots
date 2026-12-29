@@ -370,6 +370,14 @@ class GameController extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
+  /// Clears a paused timer gate without starting the clock immediately,
+  /// allowing the player's first gesture to start the timer when
+  /// `autoStartTimer` is false.
+  void clearTimerPause() {
+    if (_isDisposed) return;
+    _isTimerPaused = false;
+  }
+
   void resumeTimer() {
     if (_isCompleted || _isDisposed) return;
     _isTimerPaused = false;
