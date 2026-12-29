@@ -1,0 +1,208 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import 'dots_tokens.dart';
+
+/// Typography helpers using modern `GoogleFonts.fredoka` (with full Turkish
+/// Latin-Extended diacritics) and `GoogleFonts.nunito` with tabular numerals.
+abstract final class DotsTypography {
+  static const List<String> fallbackStack = <String>[
+    'SF Pro Rounded',
+    'Roboto',
+    'sans-serif',
+  ];
+
+  static TextStyle display({
+    double fontSize = 30,
+    FontWeight fontWeight = FontWeight.w600,
+    Color color = DotsColors.inkPrimary,
+    double letterSpacing = -0.3,
+    double? height,
+    List<Shadow>? shadows,
+  }) {
+    return GoogleFonts.fredoka(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+      shadows: shadows,
+    ).copyWith(fontFamilyFallback: fallbackStack);
+  }
+
+  static TextStyle tileNumeral({
+    required double fontSize,
+    bool isTwoDigit = false,
+  }) {
+    return GoogleFonts.fredoka(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w600,
+      color: Colors.white,
+      letterSpacing: isTwoDigit ? -0.5 : 0.0,
+      height: 1.0,
+      shadows: const <Shadow>[
+        Shadow(
+          color: DotsColors.numeralShadow,
+          offset: Offset(0, 1.2),
+          blurRadius: 1.8,
+        ),
+      ],
+    ).copyWith(fontFamilyFallback: fallbackStack);
+  }
+
+  static TextStyle body({
+    double fontSize = 14,
+    FontWeight fontWeight = FontWeight.w700,
+    Color color = DotsColors.inkSecondary,
+    double letterSpacing = 0.1,
+    double? height,
+  }) {
+    return GoogleFonts.nunito(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      height: height,
+    ).copyWith(fontFamilyFallback: fallbackStack);
+  }
+
+  static TextStyle levelHeader({
+    double fontSize = 15,
+    Color color = DotsColors.inkSecondary,
+  }) {
+    return GoogleFonts.nunito(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w800,
+      color: color,
+      letterSpacing: 1.8,
+    ).copyWith(fontFamilyFallback: fallbackStack);
+  }
+
+  static TextStyle tabular({
+    double fontSize = 15,
+    FontWeight fontWeight = FontWeight.w800,
+    Color color = DotsColors.inkPrimary,
+    double letterSpacing = 0.6,
+  }) {
+    return GoogleFonts.nunito(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    ).copyWith(fontFamilyFallback: fallbackStack);
+  }
+}
+
+/// Calm, natural Turkish micro-copy table from `docs/DESIGN_RESEARCH.md`.
+abstract final class DotsCopy {
+  static const String appTitle = 'Dots';
+  static const String levelOnePrompt =
+      "1'den başla, tüm kareleri sırayla doldur";
+  static const String fillAllCells = 'Tüm kareleri doldur!';
+  static const String hintApplied = 'Sonraki adımlar işaretlendi';
+  static const String hintRewound = 'Yol düzeltildi, buradan devam et';
+
+  static const String hintLabel = 'İpucu';
+  static const String undoLabel = 'Geri Al';
+  static const String resetLabel = 'Sıfırla';
+
+  static const String levelsTitle = 'Bölümler';
+  static const String endlessTitle = 'Sonsuz Mod';
+  static const String howToPlayTitle = 'Nasıl Oynanır';
+  static const String understoodCta = 'Anladım';
+
+  static const String statTime = 'Süre';
+  static const String statBest = 'En İyi';
+  static const String statHints = 'İpucu';
+  static const String newRecord = 'Yeni Rekor!';
+
+  static const String nextLevelCta = 'Sonraki Bölüm';
+  static const String replayCta = 'Tekrar Oyna';
+  static const String enterEndlessCta = 'Sonsuz Moda Geç';
+  static const String nextEndlessCta = 'Yeni Bulmaca';
+  static const String campaignFinaleSubtext =
+      'Tüm bölümleri tamamladın. Sonsuz Mod seni bekliyor.';
+
+  static const String soundOnTooltip = 'Ses Açık';
+  static const String soundOffTooltip = 'Ses Kapalı';
+  static const String hapticsOnTooltip = 'Titreşim Açık';
+  static const String hapticsOffTooltip = 'Titreşim Kapalı';
+
+  static const List<String> victoryHeadlines = <String>[
+    'Harika Akış!',
+    'Kusursuz Denge!',
+    'Çok Temiz Çözdün',
+    'Güzel Odaklandın',
+    'Zihnin Açıldı',
+    'Tam İsabet',
+    'Sakin ve Net',
+    'Bütün Kareler Tamam',
+  ];
+
+  static String wrongOrderToast(int expected) => 'Önce $expected sayısına git';
+
+  static String campaignHeader(int levelNumber) => 'SEVİYE $levelNumber';
+
+  static String endlessHeader(int endlessIndex) => 'SONSUZ #$endlessIndex';
+
+  static String victoryHeadline(int seed) {
+    final int idx = seed.abs() % victoryHeadlines.length;
+    return victoryHeadlines[idx];
+  }
+
+  static String formatDuration(int totalSeconds) {
+    final int safe = totalSeconds < 0 ? 0 : totalSeconds;
+    final int minutes = safe ~/ 60;
+    final int seconds = safe % 60;
+    final String mm = minutes.toString().padLeft(2, '0');
+    final String ss = seconds.toString().padLeft(2, '0');
+    return '$mm:$ss';
+  }
+}
+
+/// Global Flutter [ThemeData] anchored to the sunlit warm parchment aesthetic.
+abstract final class DotsTheme {
+  static ThemeData light() {
+    final TextTheme baseText = GoogleFonts.nunitoTextTheme().apply(
+      bodyColor: DotsColors.inkPrimary,
+      displayColor: DotsColors.inkPrimary,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: DotsColors.canvasWarm,
+      canvasColor: DotsColors.canvasWarm,
+      colorScheme: const ColorScheme.light(
+        primary: DotsColors.primaryCtaFace,
+        onPrimary: Colors.white,
+        secondary: DotsColors.hintGlow,
+        onSecondary: Colors.white,
+        surface: DotsColors.sheetSurface,
+        onSurface: DotsColors.inkPrimary,
+        outline: DotsColors.pillBorder,
+      ),
+      textTheme: baseText,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: DotsColors.inkPrimary,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        textStyle: DotsTypography.body(
+          fontSize: 12,
+          color: DotsColors.canvasWarm,
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: DotsColors.sheetSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
+    );
+  }
+}

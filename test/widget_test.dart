@@ -1,30 +1,351 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:dots/audio/sound_engine.dart';
+import 'package:dots/engine/game_controller.dart';
+import 'package:dots/main.dart';
+import 'package:dots/models/puzzle_models.dart';
+import 'package:dots/services/storage_service.dart';
+import 'package:dots/theme/dots_motion.dart';
+import 'package:dots/theme/dots_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-import 'package:dots/main.dart';
+/// Computes the global center [Offset] of cell [coord] inside the rendered
+/// `dots_puzzle_canvas` widget.
+Offset cellCenterGlobal(
+  WidgetTester tester,
+  PuzzleLevel level,
+  GridCoord coord,
+) {
+  final Finder canvasFinder = find.byKey(const ValueKey<String>('dots_puzzle_canvas'));
+  final Rect rect = tester.getRect(canvasFinder);
+  final int maxDim = level.rows > level.cols ? level.rows : level.cols;
+  final double cellSize = rect.width / maxDim;
+  final double originX = rect.left + (rect.width - cellSize * level.cols) / 2.0;
+  final double originY = rect.top + (rect.height - cellSize * level.rows) / 2.0;
+  return Offset(
+    originX + (coord.col + 0.5) * cellSize,
+    originY + (coord.row + 0.5) * cellSize,
+  );
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  Widget buildTestableApp({
+    required GameController controller,
+    required SoundEngine soundEngine,
+    Size surfaceSize = const Size(393, 852),
+  }) {
+    return MediaQuery(
+      data: MediaQueryData(size: surfaceSize),
+      child: DotsApp(
+        controller: controller,
+        soundEngine: soundEngine,
+        enableAmbientAnimations: false,
+      ),
+    );
+  }
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Launches straight into Level 1 with clean HUD and zero overflow across viewports', (
+    WidgetTester tester,
+  ) async {
+    final List<Size> viewports = <Size>[
+      const Size(375, 667), // iPhone SE
+      const Size(393, 852), // iPhone 15 Pro
+      const Size(1280, 800), // Desktop Web
+    ];
+
+    for (final Size viewport in viewports) {
+      tester.view.physicalSize = viewport;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final GameController controller = GameController(
+        storage: InMemoryStorageService(),
+        autoStartTimer: false,
+      );
+      final SoundEngine sound = SoundEngine(enableAudio: false);
+
+      await tester.pumpWidget(
+        buildTestableApp(
+          controller: controller,
+          soundEngine: sound,
+          surfaceSize: viewport,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('SEVİYE 1'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
+      expect(find.text('1/9'), findsOneWidget);
+      expect(find.text(DotsCopy.levelOnePrompt), findsOneWidget);
+      expect(find.text(DotsCopy.hintLabel), findsOneWidget);
+      expect(find.text(DotsCopy.undoLabel), findsOneWidget);
+      expect(find.text(DotsCopy.resetLabel), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      controller.dispose();
+      await sound.dispose();
+    }
+  });
+
+  testWidgets('Continuous drag gesture solves Level 1 and advances to Level 2', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(controller: controller, soundEngine: sound),
+    );
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    final PuzzleLevel level = controller.level;
+    final List<GridCoord> solution = level.canonicalSolution;
+
+    // Drag smoothly through the full canonical solution of Level 1
+    final TestGesture gesture = await tester.startGesture(
+      cellCenterGlobal(tester, level, solution.first),
+    );
+    for (var i = 1; i < solution.length; i++) {
+      await gesture.moveTo(cellCenterGlobal(tester, level, solution[i]));
+      await tester.pump(const Duration(milliseconds: 24));
+    }
+    await gesture.up();
+    await tester.pump();
+
+    expect(controller.isCompleted, isTrue);
+    expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsNothing);
+
+    // Wait past victory cascade beat (~550ms) so celebration overlay glides up
+    await tester.pump(DotsMotion.winModalDelay + const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 420));
+
+    expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsOneWidget);
+    expect(find.text(DotsCopy.newRecord), findsOneWidget);
+    expect(find.text(DotsCopy.nextLevelCta), findsOneWidget);
+
+    // Tap primary CTA -> loads Level 2
+    await tester.tap(find.byKey(const ValueKey<String>('victory_next_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(controller.level.levelNumber, 2);
+    expect(find.text('SEVİYE 2'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('Tap stepping, rewind, Hint, Undo, Reset, and wrong-order toast work cleanly', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(controller: controller, soundEngine: sound),
+    );
+    await tester.pump();
+
+    final PuzzleLevel level = controller.level;
+    // Level 1: (0,0)=1, (0,1)=empty, (0,2)=2, (1,1)=4
+    // Tap (0,1) to advance, then attempt (1,1) which is checkpoint 4 -> wrongOrder!
+    await tester.tapAt(cellCenterGlobal(tester, level, const GridCoord(0, 1)));
+    await tester.pump();
+    expect(controller.path.length, 2);
+    expect(find.text('2/9'), findsOneWidget);
+
+    await tester.tapAt(cellCenterGlobal(tester, level, const GridCoord(1, 1)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(find.text(DotsCopy.wrongOrderToast(2)), findsOneWidget);
+
+    // Tap Hint button -> illuminates hint and shows calm confirmation
+    await tester.tap(find.byKey(const ValueKey<String>('dock_hint_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(controller.activeHint, isNotNull);
+    expect(find.text(DotsCopy.hintApplied), findsOneWidget);
+
+    // Tap Undo button -> reverts back to start
+    await tester.tap(find.byKey(const ValueKey<String>('dock_undo_btn')));
+    await tester.pump();
+    expect(controller.path.length, 1);
+
+    // Advance two cells then tap Reset button
+    await tester.tapAt(cellCenterGlobal(tester, level, const GridCoord(0, 1)));
+    await tester.pump();
+    await tester.tapAt(cellCenterGlobal(tester, level, const GridCoord(0, 2)));
+    await tester.pump();
+    expect(controller.path.length, 3);
+
+    await tester.tap(find.byKey(const ValueKey<String>('dock_reset_btn')));
+    await tester.pump();
+    expect(controller.path.length, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('Level Picker switches to Level 6 (5x5) and launches Endless Mode', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(controller: controller, soundEngine: sound),
+    );
+    await tester.pump();
+
+    // Open Level Picker via top SEVİYE 1 pill
+    await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text(DotsCopy.levelsTitle), findsOneWidget);
+    expect(find.text(DotsCopy.endlessTitle), findsOneWidget);
+
+    // Pick Level 6 (5x5 rainbow homage)
+    final Finder level6Card = find.byKey(const ValueKey<String>('level_card_6'));
+    await tester.ensureVisible(level6Card);
+    await tester.tap(level6Card);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(controller.level.levelNumber, 6);
+    expect(controller.level.rows, 5);
+    expect(find.text('SEVİYE 6'), findsOneWidget);
+    expect(find.text('1/25'), findsOneWidget);
+
+    // Re-open Level Picker and start 4x4 Endless Mode
+    await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final Finder endless4 = find.byKey(const ValueKey<String>('endless_size_4'));
+    await tester.ensureVisible(endless4);
+    await tester.tap(endless4);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(controller.mode, GameMode.endless);
+    expect(controller.level.rows, 4);
+    expect(find.text('SONSUZ #1'), findsOneWidget);
+    expect(find.text('1/16'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('How-to-Play sheet, Sound/Haptics toggles, and lifecycle pause/resume work', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: true,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(controller: controller, soundEngine: sound),
+    );
+    await tester.pump();
+
+    // Sound & Haptics toggle sync
+    expect(controller.soundEnabled, isTrue);
+    expect(sound.soundEnabled, isTrue);
+    await tester.tap(find.byKey(const ValueKey<String>('hud_sound_btn')));
+    await tester.pump();
+    expect(controller.soundEnabled, isFalse);
+    expect(sound.soundEnabled, isFalse);
+
+    expect(controller.hapticsEnabled, isTrue);
+    expect(sound.hapticsEnabled, isTrue);
+    await tester.tap(find.byKey(const ValueKey<String>('hud_haptics_btn')));
+    await tester.pump();
+    expect(controller.hapticsEnabled, isFalse);
+    expect(sound.hapticsEnabled, isFalse);
+
+    // Open How-to-Play sheet
+    await tester.tap(find.byKey(const ValueKey<String>('hud_help_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text(DotsCopy.howToPlayTitle), findsOneWidget);
+    expect(find.text('Sayıları sırayla birleştir'), findsOneWidget);
+    expect(find.text('Tüm kareleri doldur'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('how_to_play_close_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Lifecycle pause/resume stops and restarts the timer
+    expect(controller.isTimerRunning, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(controller.isTimerRunning, isFalse);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(controller.isTimerRunning, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('Self-owned DotsApp disposes internal timer and subscriptions cleanly', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+    await tester.pumpWidget(
+      DotsApp(
+        storage: InMemoryStorageService(),
+        soundEngine: sound,
+        enableAmbientAnimations: false,
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('SEVİYE 1'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await sound.dispose();
   });
 }
