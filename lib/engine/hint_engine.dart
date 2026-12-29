@@ -11,8 +11,9 @@ import 'hamiltonian_solver.dart';
 /// 1. O(n) fast path when [currentPath] matches a prefix of [PuzzleLevel.canonicalSolution].
 /// 2. Solves from [currentPath] via [HamiltonianSolver] so creative alternate routes
 ///    are respected rather than forced back onto the canonical path.
-/// 3. If [currentPath] is a dead-end, binary-searches the longest solvable prefix
-///    and returns a rewind suggestion (`requiresRewind: true`) plus the next moves.
+/// 3. If [currentPath] is a dead-end, finds the longest solvable prefix via
+///    binary search with a budget-aware downward scan fallback if [maxNodes] is hit,
+///    returning a rewind suggestion (`requiresRewind: true`) plus the next moves.
 class HintEngine {
   const HintEngine._();
 
@@ -24,18 +25,8 @@ class HintEngine {
   }) {
     final clampedMaxSteps = maxSteps < 1 ? 1 : maxSteps;
     final canonical = level.canonicalSolution;
-
-    // Defensive fallback for an empty path.
-    if (currentPath.isEmpty) {
-      final count = math.min(clampedMaxSteps, canonical.length);
-      return HintSuggestion(
-        requiresRewind: false,
-        rewindToIndex: 0,
-        suggestedNextCells: canonical.sublist(0, count),
-        fullSolutionFromPrefix: canonical,
-        isFromCanonical: true,
-      );
-    }
+    final hasValidCanonical = canonical.isNotEmpty &&
+        HamiltonianSolver.isValidFullSolution(level, canonical);
 
     // Already solved.
     if (HamiltonianSolver.isValidFullSolution(level, currentPath)) {
@@ -44,23 +35,52 @@ class HintEngine {
         rewindToIndex: currentPath.length - 1,
         suggestedNextCells: const <GridCoord>[],
         fullSolutionFromPrefix: currentPath,
-        isFromCanonical: listEquals(currentPath, canonical),
+        isFromCanonical: hasValidCanonical && listEquals(currentPath, canonical),
       );
     }
 
-    // 1. O(n) fast path: currentPath is a prefix of canonicalSolution.
-    final canonicalMatchLen = _longestCommonPrefixLength(currentPath, canonical);
-    if (canonicalMatchLen == currentPath.length) {
-      final endIdx = math.min(
-        canonical.length,
-        currentPath.length + clampedMaxSteps,
+    // Resolve a verified fallback base solution (canonical when present, else solver).
+    List<GridCoord>? baseSolution = hasValidCanonical ? canonical : null;
+    if (baseSolution == null && HamiltonianSolver.hasValidBoardLayout(level)) {
+      final solvedBase = HamiltonianSolver.solveFromPrefix(
+        level,
+        <GridCoord>[level.startCoord],
+        maxNodes: maxNodes,
       );
+      baseSolution = solvedBase.solution;
+    }
+
+    // Defensive fallback for an empty path.
+    if (currentPath.isEmpty) {
+      if (baseSolution == null) {
+        return HintSuggestion(
+          requiresRewind: false,
+          rewindToIndex: 0,
+          suggestedNextCells: const <GridCoord>[],
+          isFromCanonical: false,
+        );
+      }
+      return HintSuggestion(
+        requiresRewind: false,
+        rewindToIndex: 0,
+        suggestedNextCells: _safeSlice(baseSolution, 0, clampedMaxSteps),
+        fullSolutionFromPrefix: baseSolution,
+        isFromCanonical: identical(baseSolution, canonical),
+      );
+    }
+
+    // 1. O(n) fast path: currentPath is a prefix of the base/canonical solution.
+    final baseMatchLen = baseSolution == null
+        ? 0
+        : _longestCommonPrefixLength(currentPath, baseSolution);
+    if (baseSolution != null && baseMatchLen == currentPath.length) {
       return HintSuggestion(
         requiresRewind: false,
         rewindToIndex: currentPath.length - 1,
-        suggestedNextCells: canonical.sublist(currentPath.length, endIdx),
-        fullSolutionFromPrefix: canonical,
-        isFromCanonical: true,
+        suggestedNextCells:
+            _safeSlice(baseSolution, currentPath.length, clampedMaxSteps),
+        fullSolutionFromPrefix: baseSolution,
+        isFromCanonical: identical(baseSolution, canonical),
       );
     }
 
@@ -74,37 +94,44 @@ class HintEngine {
       );
       if (solved.isSolved) {
         final full = solved.solution!;
-        final endIdx = math.min(
-          full.length,
-          currentPath.length + clampedMaxSteps,
-        );
         return HintSuggestion(
           requiresRewind: false,
           rewindToIndex: currentPath.length - 1,
-          suggestedNextCells: full.sublist(currentPath.length, endIdx),
+          suggestedNextCells:
+              _safeSlice(full, currentPath.length, clampedMaxSteps),
           fullSolutionFromPrefix: full,
           isFromCanonical: false,
         );
       }
     }
 
-    // 3. Dead-end: find the longest solvable prefix via binary search.
-    // Because solvability is monotonic in prefix length, if prefix[0..k) is
-    // solvable then all shorter prefixes are also solvable.
-    if (canonicalMatchLen == 0) {
-      // Path did not even start at startCoord; fall back to canonical from index 0.
-      final endIdx = math.min(canonical.length, 1 + clampedMaxSteps);
+    // If no base solution exists at all (malformed/unsolvable level), fail safely.
+    if (baseSolution == null) {
       return HintSuggestion(
-        requiresRewind: true,
-        rewindToIndex: 0,
-        suggestedNextCells: canonical.sublist(1, endIdx),
-        fullSolutionFromPrefix: canonical,
-        isFromCanonical: true,
+        requiresRewind: false,
+        rewindToIndex: currentPath.length - 1,
+        suggestedNextCells: const <GridCoord>[],
+        isFromCanonical: false,
       );
     }
 
-    var loLen = canonicalMatchLen;
-    var loSolution = canonical;
+    // 3. Path does not even start at startCoord -> suggest restarting from startCoord.
+    if (baseMatchLen == 0) {
+      return HintSuggestion(
+        requiresRewind: true,
+        rewindToIndex: 0,
+        suggestedNextCells: _safeSlice(baseSolution, 0, clampedMaxSteps),
+        fullSolutionFromPrefix: baseSolution,
+        isFromCanonical: identical(baseSolution, canonical),
+      );
+    }
+
+    // 4. Dead-end: find the longest solvable prefix via binary search, with a
+    // budget-aware downward fallback if a mid-point hits maxNodes (since shorter
+    // prefixes have larger search trees and may time out while longer solvable
+    // prefixes still fit within maxNodes).
+    var loLen = baseMatchLen;
+    var loSolution = baseSolution;
     var hiLen = currentPath.length - 1;
 
     while (loLen < hiLen) {
@@ -118,21 +145,52 @@ class HintEngine {
       if (attempt.isSolved) {
         loLen = mid;
         loSolution = attempt.solution!;
-      } else {
+      } else if (!attempt.hitBudget) {
+        // Proven unsolvable: all longer prefixes are also provably unsolvable.
         hiLen = mid - 1;
+      } else {
+        // Indeterminate under budget: scan downward from hiLen so a solvable
+        // longer alternate prefix is never discarded.
+        for (var k = hiLen; k > loLen; k--) {
+          if (k == mid) continue;
+          final probe = HamiltonianSolver.solveFromPrefix(
+            level,
+            currentPath.sublist(0, k),
+            maxNodes: maxNodes,
+          );
+          if (probe.isSolved) {
+            loLen = k;
+            loSolution = probe.solution!;
+            break;
+          }
+        }
+        break;
       }
     }
 
     final rewindToIndex = loLen - 1;
-    final endIdx = math.min(loSolution.length, loLen + clampedMaxSteps);
     return HintSuggestion(
       requiresRewind: true,
       rewindToIndex: rewindToIndex,
-      suggestedNextCells: loSolution.sublist(loLen, endIdx),
+      suggestedNextCells: _safeSlice(loSolution, loLen, clampedMaxSteps),
       fullSolutionFromPrefix: loSolution,
-      isFromCanonical: identical(loSolution, canonical) ||
-          listEquals(loSolution, canonical),
+      isFromCanonical: hasValidCanonical &&
+          (identical(loSolution, canonical) ||
+              listEquals(loSolution, canonical)),
     );
+  }
+
+  static List<GridCoord> _safeSlice(
+    List<GridCoord> source,
+    int start,
+    int maxCount,
+  ) {
+    if (start < 0 || start >= source.length || maxCount <= 0) {
+      return const <GridCoord>[];
+    }
+    final available = source.length - start;
+    final take = maxCount < available ? maxCount : available;
+    return source.sublist(start, start + take);
   }
 
   static int _longestCommonPrefixLength(

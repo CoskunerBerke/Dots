@@ -17,23 +17,62 @@ class SolverResult {
   bool get isSolved => solution != null;
 }
 
+/// Detailed result returned by [HamiltonianSolver.countSolutionsDetailed].
+class SolutionCountResult {
+  const SolutionCountResult({
+    required this.count,
+    required this.nodesVisited,
+    required this.hitBudget,
+  });
+
+  final int count;
+  final int nodesVisited;
+  final bool hitBudget;
+}
+
 /// Fast exact backtracking solver for Hamiltonian Path number-connect puzzles.
 ///
 /// Uses three exact (zero false-negative) pruning techniques:
 /// 1. Checkerboard parity check at root.
-/// 2. Unvisited-region single-component connectivity pruning (BFS).
+/// 2. Unvisited-region single-component connectivity pruning (BFS seeded from
+///    a single unvisited neighbor of the head, so the visited head cannot act
+///    as a false bridge between disconnected unvisited regions).
 /// 3. Degree-0 / forced-degree-1 dead-end pruning + Warnsdorff move ordering.
 class HamiltonianSolver {
   const HamiltonianSolver._();
 
   static const int defaultMaxNodes = 200000;
 
+  /// Validates board dimensions and checkpoint integrity (`1..maxNumber` on
+  /// distinct in-bounds coordinates) without requiring [PuzzleLevel.canonicalSolution].
+  static bool hasValidBoardLayout(PuzzleLevel level) {
+    if (level.rows < 2 || level.cols < 2 || level.maxNumber < 2) {
+      return false;
+    }
+    if (level.checkpoints.length != level.maxNumber ||
+        level.coordByNumber.length != level.maxNumber) {
+      return false;
+    }
+    for (var n = 1; n <= level.maxNumber; n++) {
+      final coord = level.coordByNumber[n];
+      if (coord == null ||
+          !level.isInBounds(coord) ||
+          level.checkpoints[coord] != n) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Validates whether [prefix] is a legal partial (or complete) path for [level].
   ///
-  /// Checks bounds, non-empty start at checkpoint `1`, uniqueness, orthogonal
-  /// adjacency, strict ascending checkpoint order, and ensures no cells extend
-  /// past checkpoint `maxNumber`.
+  /// Checks layout integrity, non-empty start at checkpoint `1`, bounds,
+  /// uniqueness, orthogonal adjacency, strict ascending checkpoint order, and
+  /// ensures no cells extend past checkpoint `maxNumber`.
   static bool isValidPrefix(PuzzleLevel level, List<GridCoord> prefix) {
+    if (!hasValidBoardLayout(level)) {
+      return false;
+    }
     if (prefix.isEmpty || prefix.length > level.totalCells) {
       return false;
     }
@@ -68,7 +107,7 @@ class HamiltonianSolver {
 
   /// Validates whether [path] is a complete winning Hamiltonian path for [level].
   static bool isValidFullSolution(PuzzleLevel level, List<GridCoord> path) {
-    if (path.length != level.totalCells) {
+    if (!hasValidBoardLayout(level) || path.length != level.totalCells) {
       return false;
     }
     if (!isValidPrefix(level, path)) {
@@ -124,17 +163,35 @@ class HamiltonianSolver {
     return runner.solve(prefix);
   }
 
+  /// Counts distinct full valid solutions up to [limit], reporting whether the
+  /// [maxNodes] search budget was hit.
+  static SolutionCountResult countSolutionsDetailed(
+    PuzzleLevel level, {
+    int limit = 2,
+    int maxNodes = defaultMaxNodes,
+  }) {
+    if (limit <= 0 || !hasValidBoardLayout(level)) {
+      return const SolutionCountResult(
+        count: 0,
+        nodesVisited: 0,
+        hitBudget: false,
+      );
+    }
+    final runner = _SolverRunner(level: level, maxNodes: maxNodes);
+    return runner.countAllDetailed(limit);
+  }
+
   /// Counts distinct full valid solutions up to [limit].
   static int countSolutions(
     PuzzleLevel level, {
     int limit = 2,
     int maxNodes = defaultMaxNodes,
   }) {
-    if (limit <= 0) {
-      return 0;
-    }
-    final runner = _SolverRunner(level: level, maxNodes: maxNodes);
-    return runner.countAll(limit);
+    return countSolutionsDetailed(
+      level,
+      limit: limit,
+      maxNodes: maxNodes,
+    ).count;
   }
 }
 
@@ -169,6 +226,8 @@ class _SolverRunner {
       checkpointCell[entry.value] = idx;
     }
   }
+
+  static const int _maxStamp = 0x7FFFFFFE;
 
   final PuzzleLevel level;
   final int maxNodes;
@@ -220,7 +279,7 @@ class _SolverRunner {
     );
   }
 
-  int countAll(int limit) {
+  SolutionCountResult countAllDetailed(int limit) {
     _solutionLimit = limit;
     final start = <GridCoord>[level.startCoord];
     final initHighest = _seedPrefix(start);
@@ -228,7 +287,11 @@ class _SolverRunner {
       curr: path[0],
       remaining: totalCells - 1,
     )) {
-      return 0;
+      return const SolutionCountResult(
+        count: 0,
+        nodesVisited: 0,
+        hitBudget: false,
+      );
     }
 
     _dfs(
@@ -236,7 +299,11 @@ class _SolverRunner {
       depth: 1,
       nextExpected: initHighest + 1,
     );
-    return _solutionsFound;
+    return SolutionCountResult(
+      count: _solutionsFound,
+      nodesVisited: _nodesVisited,
+      hitBudget: _hitBudget,
+    );
   }
 
   int _seedPrefix(List<GridCoord> prefix) {
@@ -312,28 +379,40 @@ class _SolverRunner {
     return deg;
   }
 
-  /// Checks connectivity of all unvisited cells from [curr] and identifies
-  /// dead-ends or a unique forced next cell.
+  /// Checks connectivity of all unvisited cells without passing back through
+  /// [curr], and identifies dead-ends or a unique forced next cell.
   ///
   /// Returns:
   /// - `-2` when the state is provably unsolvable (prune!).
   /// - `-1` when solvable with no single forced neighbor.
   /// - `>= 0` when [curr] is mathematically forced to step into that cell next.
   int _pruneAndFindForced(int curr, int remaining) {
-    // 1. Connectivity BFS from [curr] across unvisited cells.
-    _stampCounter++;
-    final stamp = _stampCounter;
-    var qHead = 0;
-    var qTail = 0;
-
+    // 1. Connectivity BFS seeded from a SINGLE unvisited neighbor of [curr].
+    // All remaining unvisited cells must form one connected component in G[U]
+    // (since curr is already visited and cannot be re-entered as a bridge).
+    var seed = -1;
     final currNeighbors = neighbors[curr];
     for (var i = 0; i < currNeighbors.length; i++) {
       final nb = currNeighbors[i];
-      if (visited[nb] == 0 && bfsStamp[nb] != stamp) {
-        bfsStamp[nb] = stamp;
-        bfsQueue[qTail++] = nb;
+      if (visited[nb] == 0) {
+        seed = nb;
+        break;
       }
     }
+    if (seed == -1) {
+      return -2;
+    }
+
+    if (_stampCounter >= _maxStamp) {
+      bfsStamp.fillRange(0, totalCells, 0);
+      _stampCounter = 0;
+    }
+    final stamp = ++_stampCounter;
+
+    var qHead = 0;
+    var qTail = 0;
+    bfsStamp[seed] = stamp;
+    bfsQueue[qTail++] = seed;
 
     var reachable = 0;
     while (qHead < qTail) {
@@ -418,7 +497,8 @@ class _SolverRunner {
 
     // Fast path for the very last step.
     if (remaining == 1) {
-      if (_isNeighbor(curr, endCell) && _isLegalMove(endCell, depth, nextExpected)) {
+      if (_isNeighbor(curr, endCell) &&
+          _isLegalMove(endCell, depth, nextExpected)) {
         visited[endCell] = 1;
         path[depth] = endCell;
         _solutionsFound++;
@@ -468,7 +548,8 @@ class _SolverRunner {
         continue;
       }
       final deg = _unvisitedDegree(nb);
-      final dist = ((nb ~/ cols) - targetR).abs() + ((nb % cols) - targetC).abs();
+      final dist =
+          ((nb ~/ cols) - targetR).abs() + ((nb % cols) - targetC).abs();
       // Prioritize lower degree; break ties by closer Manhattan distance to next checkpoint.
       final score = (deg << 8) + dist;
 

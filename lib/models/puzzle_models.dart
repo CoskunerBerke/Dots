@@ -354,6 +354,9 @@ class LevelProgress {
     }
     var highest = 1;
     for (final completed in completedCampaignLevels) {
+      if (completed < 1 || completed > totalCampaignLevels) {
+        continue;
+      }
       if (completed + 1 > highest) {
         highest = completed + 1;
       }

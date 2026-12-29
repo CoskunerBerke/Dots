@@ -11,6 +11,10 @@ import 'hamiltonian_solver.dart';
 class LevelGenerator {
   const LevelGenerator._();
 
+  /// Defensive bounds preventing integer overflow or unbounded memory use.
+  static const int maxDimension = 64;
+  static const int maxTotalCells = 256;
+
   /// Generates a verified [PuzzleLevel] for [rows] x [cols] using [seed].
   static PuzzleLevel generate({
     required int rows,
@@ -23,9 +27,21 @@ class LevelGenerator {
     if (rows < 2 || cols < 2) {
       throw ArgumentError('Grid dimensions must be at least 2x2');
     }
+    if (rows > maxDimension || cols > maxDimension) {
+      throw ArgumentError(
+        'Grid dimensions ($rows x $cols) exceed maxDimension ($maxDimension)',
+      );
+    }
 
     final totalCells = rows * cols;
-    final targetCheckpoints = checkpointCount ?? _defaultCheckpoints(rows, cols, seed);
+    if (totalCells > maxTotalCells) {
+      throw ArgumentError(
+        'Total grid cells ($totalCells) exceed maxTotalCells ($maxTotalCells)',
+      );
+    }
+
+    final targetCheckpoints =
+        checkpointCount ?? _defaultCheckpoints(rows, cols, seed);
     if (targetCheckpoints < 2 || targetCheckpoints > totalCells) {
       throw ArgumentError(
         'checkpointCount ($targetCheckpoints) must be between 2 and $totalCells',
@@ -78,13 +94,20 @@ class LevelGenerator {
       rows: clampedSize,
       cols: clampedSize,
       seed: resolvedSeed,
-      checkpointCount: _defaultCheckpoints(clampedSize, clampedSize, resolvedSeed),
+      checkpointCount: _defaultCheckpoints(
+        clampedSize,
+        clampedSize,
+        resolvedSeed,
+      ),
       levelNumber: safeIndex,
     );
   }
 
   static int _defaultCheckpoints(int rows, int cols, int seed) {
     final rng = math.Random(seed ^ 0x5A17);
+    if (rows == 2 && cols == 2) {
+      return 2 + rng.nextInt(2); // 2..3
+    }
     if (rows == 3 && cols == 3) {
       return 5;
     }
@@ -95,7 +118,8 @@ class LevelGenerator {
       return 7 + rng.nextInt(4); // 7..10
     }
     final total = rows * cols;
-    return (total * 0.35).round().clamp(4, math.max(4, total - 2));
+    final maxNonTrivial = math.max(2, total - 1);
+    return (total * 0.35).round().clamp(2, maxNonTrivial);
   }
 
   /// Generates a winding Hamiltonian path by sampling candidate paths via
@@ -140,7 +164,7 @@ class LevelGenerator {
     }
 
     List<int>? bestPath;
-    var bestTurnScore = -1;
+    var bestTurnScore = 0;
 
     // Run 4 sampling rounds of Backbite mutations and keep the path with the
     // richest internal bend structure.
@@ -151,7 +175,7 @@ class LevelGenerator {
       }
 
       final score = _turnQualityScore(path, cols);
-      if (score > bestTurnScore) {
+      if (bestPath == null || score > bestTurnScore) {
         bestTurnScore = score;
         bestPath = List<int>.of(path);
       }
@@ -273,7 +297,7 @@ class LevelGenerator {
     }
 
     Map<GridCoord, int>? bestMap;
-    var bestScore = -1000000;
+    var bestScore = 0;
 
     final trials = total >= 25 ? 8 : 6;
     for (var t = 0; t < trials; t++) {
@@ -298,12 +322,15 @@ class LevelGenerator {
         canonicalSolution: path,
       );
 
-      // Prefer tightly constrained puzzles (1-3 solutions) with good bend coverage.
-      final solutions = HamiltonianSolver.countSolutions(
+      // Prefer tightly constrained puzzles (proven unique > 2-3 > more),
+      // penalizing search timeouts instead of mistaking truncation for uniqueness.
+      final countResult = HamiltonianSolver.countSolutionsDetailed(
         candidate,
         limit: 6,
         maxNodes: 6000,
       );
+      final solutions = countResult.count;
+      final timedOut = countResult.hitBudget;
 
       var turnHits = 0;
       var adjacentPairs = 0;
@@ -316,20 +343,29 @@ class LevelGenerator {
         }
       }
 
-      // Unique solution gets highest priority; fewer solutions beats many.
-      final uniquenessScore = solutions == 1
-          ? 120
-          : solutions == 2
-              ? 85
-              : solutions == 3
-                  ? 55
-                  : (30 - solutions * 4);
+      final int uniquenessScore;
+      if (solutions == 0) {
+        // Timed out before confirming any solution -> heavy penalty.
+        uniquenessScore = -50;
+      } else if (timedOut) {
+        // Truncated search cannot prove uniqueness -> modest score, no early exit.
+        uniquenessScore = 15 - (solutions - 1) * 4;
+      } else if (solutions == 1) {
+        uniquenessScore = 120;
+      } else if (solutions == 2) {
+        uniquenessScore = 85;
+      } else if (solutions == 3) {
+        uniquenessScore = 55;
+      } else {
+        uniquenessScore = 35 - solutions * 4;
+      }
+
       final score = uniquenessScore + turnHits * 6 - adjacentPairs * 10;
 
-      if (score > bestScore) {
+      if (bestMap == null || score > bestScore) {
         bestScore = score;
         bestMap = cpMap;
-        if (solutions == 1 && adjacentPairs == 0) {
+        if (!timedOut && solutions == 1 && adjacentPairs == 0) {
           break;
         }
       }

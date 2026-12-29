@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../levels/campaign_levels.dart';
@@ -17,23 +19,29 @@ class GameController extends ChangeNotifier {
     List<PuzzleLevel>? campaignLevels,
     int initialCampaignIndex = 0,
     bool autoStartTimer = true,
+    DateTime Function()? now,
   })  : _storage = storage ?? InMemoryStorageService(),
         _campaignLevels = List<PuzzleLevel>.unmodifiable(
           campaignLevels ?? CampaignLevels.all,
         ),
-        _autoStartTimer = autoStartTimer {
+        _autoStartTimer = autoStartTimer,
+        _now = now ?? _defaultNow {
     if (_campaignLevels.isEmpty) {
       throw ArgumentError('campaignLevels must not be empty');
     }
-    final clampedIndex = initialCampaignIndex.clamp(0, _campaignLevels.length - 1);
+    final clampedIndex =
+        initialCampaignIndex.clamp(0, _campaignLevels.length - 1);
     _campaignIndex = clampedIndex;
     _level = _campaignLevels[clampedIndex];
     _initializeBoardState(resetTimer: true, emitLoadedEvent: false);
   }
 
+  static DateTime _defaultNow() => clock.now();
+
   final StorageService _storage;
   final List<PuzzleLevel> _campaignLevels;
   final bool _autoStartTimer;
+  final DateTime Function() _now;
 
   final StreamController<MoveEvent> _eventController =
       StreamController<MoveEvent>.broadcast();
@@ -54,7 +62,8 @@ class GameController extends ChangeNotifier {
   HintSuggestion? _activeHint;
   int _hintsUsed = 0;
 
-  int _elapsedSeconds = 0;
+  Duration _accumulatedElapsed = Duration.zero;
+  DateTime? _timerStartedAt;
   Timer? _timer;
   bool _isTimerPaused = false;
 
@@ -67,6 +76,20 @@ class GameController extends ChangeNotifier {
   LevelProgress _progress = LevelProgress();
   bool _isDisposed = false;
 
+  // Hydration & serialized save queue state.
+  bool _hasHydrated = false;
+  bool _hasFlushedToStorage = false;
+  Future<void>? _activeLoadFuture;
+  final Set<int> _preHydrationCompletedLevels = <int>{};
+  final Map<int, int> _preHydrationBestTimes = <int, int>{};
+  int _preHydrationEndlessDelta = 0;
+  bool? _preHydrationSoundOverride;
+  bool? _preHydrationHapticsOverride;
+
+  bool _isSaving = false;
+  bool _saveRequested = false;
+  Completer<void>? _saveIdleCompleter;
+
   // --- Public Read-Only State ---
 
   PuzzleLevel get level => _level;
@@ -77,7 +100,8 @@ class GameController extends ChangeNotifier {
   int get endlessIndex => _endlessIndex;
 
   List<GridCoord> get path => List<GridCoord>.unmodifiable(_path);
-  Set<GridCoord> get visitedCells => UnmodifiableSetView<GridCoord>(_visitedCells);
+  Set<GridCoord> get visitedCells =>
+      UnmodifiableSetView<GridCoord>(_visitedCells);
   GridCoord get head => _path.last;
 
   int get highestVisitedCheckpoint => _highestVisitedCheckpoint;
@@ -88,12 +112,14 @@ class GameController extends ChangeNotifier {
   bool get isCompleted => _isCompleted;
   bool get reachedEndWithEmptyCells => _reachedEndWithEmptyCells;
   bool get canUndo => _undoStack.isNotEmpty && !_isCompleted;
-  bool get canReset => _path.length > 1 && !_isCompleted;
+  bool get canReset =>
+      !_isCompleted && (_path.length > 1 || _activeHint != null);
   bool get hasNextCampaignLevel =>
       _mode == GameMode.campaign && _campaignIndex + 1 < _campaignLevels.length;
 
-  int get elapsedSeconds => _elapsedSeconds;
-  bool get isTimerRunning => _timer != null && _timer!.isActive;
+  int get elapsedSeconds => _currentElapsedDuration.inSeconds;
+  bool get isTimerRunning =>
+      _timerStartedAt != null && _timer != null && _timer!.isActive;
   int get hintsUsed => _hintsUsed;
   HintSuggestion? get activeHint => _activeHint;
 
@@ -124,32 +150,118 @@ class GameController extends ChangeNotifier {
 
   // --- Persistence & Settings ---
 
-  /// Hydrates [progress] from [StorageService].
-  Future<void> loadProgress() async {
-    final loaded = await _storage.loadProgress();
+  /// Hydrates [progress] from [StorageService], merging any local wins or
+  /// settings toggled before hydration completed so newer progress is never lost.
+  Future<void> loadProgress() {
+    if (_isDisposed) {
+      return Future<void>.value();
+    }
+    if (_activeLoadFuture != null) {
+      return _activeLoadFuture!;
+    }
+
+    final future = _performLoadProgress();
+    _activeLoadFuture = future;
+    return future.whenComplete(() {
+      if (identical(_activeLoadFuture, future)) {
+        _activeLoadFuture = null;
+      }
+    });
+  }
+
+  Future<void> _performLoadProgress() async {
+    final LevelProgress loaded;
+    try {
+      loaded = await _storage.loadProgress();
+    } catch (_) {
+      _hasHydrated = true;
+      return;
+    }
     if (_isDisposed) return;
-    _progress = loaded;
-    notifyListeners();
+
+    final hadPendingMutations = _preHydrationCompletedLevels.isNotEmpty ||
+        _preHydrationBestTimes.isNotEmpty ||
+        _preHydrationEndlessDelta > 0 ||
+        _preHydrationSoundOverride != null ||
+        _preHydrationHapticsOverride != null;
+
+    final mergedCompleted = Set<int>.of(loaded.completedCampaignLevels)
+      ..addAll(_preHydrationCompletedLevels);
+
+    final mergedBestTimes = Map<int, int>.of(loaded.bestTimesSeconds);
+    for (final entry in _preHydrationBestTimes.entries) {
+      final existing = mergedBestTimes[entry.key];
+      if (existing == null || entry.value < existing) {
+        mergedBestTimes[entry.key] = entry.value;
+      }
+    }
+
+    // If a pre-hydration win was never flushed to storage yet, add its delta;
+    // if storage already had it flushed, keep the maximum without double-counting.
+    final mergedEndless = _hasFlushedToStorage
+        ? math.max(
+            loaded.endlessCompletedCount,
+            _progress.endlessCompletedCount,
+          )
+        : loaded.endlessCompletedCount + _preHydrationEndlessDelta;
+
+    final mergedSound = _preHydrationSoundOverride ?? loaded.soundEnabled;
+    final mergedHaptics = _preHydrationHapticsOverride ?? loaded.hapticsEnabled;
+
+    _preHydrationCompletedLevels.clear();
+    _preHydrationBestTimes.clear();
+    _preHydrationEndlessDelta = 0;
+    _preHydrationSoundOverride = null;
+    _preHydrationHapticsOverride = null;
+    _hasHydrated = true;
+
+    _progress = LevelProgress(
+      completedCampaignLevels: mergedCompleted,
+      bestTimesSeconds: mergedBestTimes,
+      endlessCompletedCount: mergedEndless,
+      soundEnabled: mergedSound,
+      hapticsEnabled: mergedHaptics,
+    );
+    _safeNotifyListeners();
+
+    if (hadPendingMutations) {
+      _scheduleSave();
+    }
   }
 
   Future<void> setSoundEnabled(bool enabled) async {
-    if (_progress.soundEnabled == enabled) return;
+    if (_isDisposed) return;
+    if (_progress.soundEnabled == enabled &&
+        (_hasHydrated || _preHydrationSoundOverride == enabled)) {
+      return;
+    }
+    if (!_hasHydrated) {
+      _preHydrationSoundOverride = enabled;
+    }
     _progress = _progress.copyWith(soundEnabled: enabled);
-    notifyListeners();
-    await _safeSaveProgress();
+    _safeNotifyListeners();
+    await _scheduleSaveAndWait();
   }
 
   Future<void> setHapticsEnabled(bool enabled) async {
-    if (_progress.hapticsEnabled == enabled) return;
+    if (_isDisposed) return;
+    if (_progress.hapticsEnabled == enabled &&
+        (_hasHydrated || _preHydrationHapticsOverride == enabled)) {
+      return;
+    }
+    if (!_hasHydrated) {
+      _preHydrationHapticsOverride = enabled;
+    }
     _progress = _progress.copyWith(hapticsEnabled: enabled);
-    notifyListeners();
-    await _safeSaveProgress();
+    _safeNotifyListeners();
+    await _scheduleSaveAndWait();
   }
 
   // --- Level Lifecycle ---
 
   /// Loads a campaign level by 0-based [index].
   void loadCampaignLevel(int index) {
+    if (_isDisposed) return;
     if (index < 0 || index >= _campaignLevels.length) {
       throw RangeError.index(index, _campaignLevels, 'index');
     }
@@ -157,11 +269,12 @@ class GameController extends ChangeNotifier {
     _campaignIndex = index;
     _level = _campaignLevels[index];
     _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   /// Generates and starts a new Endless Mode puzzle.
   void startEndlessLevel({int? gridSize, int? seed}) {
+    if (_isDisposed) return;
     _mode = GameMode.endless;
     _endlessIndex++;
     if (gridSize != null) {
@@ -173,12 +286,13 @@ class GameController extends ChangeNotifier {
       seed: seed,
     );
     _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   /// Advances to the next campaign level, or enters / continues Endless Mode
   /// after the final campaign level.
   void nextLevel() {
+    if (_isDisposed) return;
     if (_mode == GameMode.campaign) {
       if (_campaignIndex + 1 < _campaignLevels.length) {
         loadCampaignLevel(_campaignIndex + 1);
@@ -211,7 +325,7 @@ class GameController extends ChangeNotifier {
 
     if (resetTimer) {
       _stopTimer();
-      _elapsedSeconds = 0;
+      _accumulatedElapsed = Duration.zero;
       _isTimerPaused = false;
       if (_autoStartTimer) {
         _startTimer();
@@ -229,33 +343,64 @@ class GameController extends ChangeNotifier {
 
   // --- Timer Lifecycle ---
 
+  Duration get _currentElapsedDuration {
+    if (_timerStartedAt == null) {
+      return _accumulatedElapsed;
+    }
+    final delta = _now().difference(_timerStartedAt!);
+    if (delta.isNegative) {
+      return _accumulatedElapsed;
+    }
+    return _accumulatedElapsed + delta;
+  }
+
   void pauseTimer() {
+    if (_isDisposed) return;
     _isTimerPaused = true;
     _stopTimer();
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   void resumeTimer() {
     if (_isCompleted || _isDisposed) return;
     _isTimerPaused = false;
     _startTimer();
-    notifyListeners();
+    _safeNotifyListeners();
   }
 
   void _startTimer() {
     if (_isDisposed || _isCompleted || _isTimerPaused) return;
-    if (_timer != null && _timer!.isActive) return;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    if (_timerStartedAt != null && _timer != null && _timer!.isActive) return;
+    _timerStartedAt ??= _now();
+    _scheduleNextSecondTick();
+  }
+
+  void _scheduleNextSecondTick() {
+    _timer?.cancel();
+    if (_isDisposed || _isCompleted || _isTimerPaused || _timerStartedAt == null) {
+      _timer = null;
+      return;
+    }
+    final elapsedMs = _currentElapsedDuration.inMilliseconds;
+    final msUntilNextSecond = 1000 - (elapsedMs % 1000);
+    _timer = Timer(Duration(milliseconds: msUntilNextSecond), () {
       if (_isDisposed || _isCompleted || _isTimerPaused) {
         _stopTimer();
         return;
       }
-      _elapsedSeconds++;
-      notifyListeners();
+      _safeNotifyListeners();
+      _scheduleNextSecondTick();
     });
   }
 
   void _stopTimer() {
+    if (_timerStartedAt != null) {
+      final delta = _now().difference(_timerStartedAt!);
+      if (!delta.isNegative) {
+        _accumulatedElapsed += delta;
+      }
+      _timerStartedAt = null;
+    }
     _timer?.cancel();
     _timer = null;
   }
@@ -271,11 +416,12 @@ class GameController extends ChangeNotifier {
   /// - Touching an orthogonally adjacent cell to the current head immediately
   ///   anchors and advances into it.
   MoveOutcome beginDragAt(GridCoord coord) {
-    if (_isCompleted || !_level.isInBounds(coord)) {
-      _dragActive = false;
+    if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
+      _finishCurrentStroke();
       return MoveOutcome.blocked;
     }
 
+    _finishCurrentStroke();
     _ensureTimerStarted();
     _undoPushedInCurrentDrag = false;
     _dragLastCoord = coord;
@@ -309,7 +455,7 @@ class GameController extends ChangeNotifier {
   /// - Fast corner-cutting assist across diagonals when a unique legal bridge exists
   /// - Fast straight-line 2-cell skip when the intermediate cell is uniquely legal
   MoveOutcome dragEnter(GridCoord coord) {
-    if (_isCompleted || !_level.isInBounds(coord)) {
+    if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
       return MoveOutcome.blocked;
     }
     if (coord == _dragLastCoord) {
@@ -320,11 +466,13 @@ class GameController extends ChangeNotifier {
     if (!_dragActive) {
       if (coord == _path.last) {
         _dragActive = true;
+        _ensureTimerStarted();
         return MoveOutcome.noop;
       }
       if (_path.last.isOrthogonallyAdjacentTo(coord) &&
           !_visitedCells.contains(coord)) {
         _dragActive = true;
+        _ensureTimerStarted();
         return _attemptSingleForwardStep(coord, isDrag: true);
       }
       return MoveOutcome.noop;
@@ -351,14 +499,14 @@ class GameController extends ChangeNotifier {
         }
       }
       _emitEvent(MoveEventType.blocked, coord: coord);
-      notifyListeners();
+      _safeNotifyListeners();
       return MoveOutcome.blocked;
     }
 
     // 3. Cannot extend forward after landing on final checkpoint early.
     if (_reachedEndWithEmptyCells) {
       _emitEvent(MoveEventType.blocked, coord: coord);
-      notifyListeners();
+      _safeNotifyListeners();
       return MoveOutcome.blocked;
     }
 
@@ -381,13 +529,13 @@ class GameController extends ChangeNotifier {
 
       // If neither bridge works because target is a wrong checkpoint, surface
       // wrongNumberOrder when a bridge is otherwise legal so the user gets guidance.
-      final wrongOrderOutcome = _checkDiagonalWrongOrder(b1, b2, coord);
+      final wrongOrderOutcome = _checkBridgesWrongOrder(<GridCoord>[b1, b2], coord);
       if (wrongOrderOutcome != null) {
         return wrongOrderOutcome;
       }
 
       _emitEvent(MoveEventType.blocked, coord: coord);
-      notifyListeners();
+      _safeNotifyListeners();
       return MoveOutcome.blocked;
     }
 
@@ -400,24 +548,21 @@ class GameController extends ChangeNotifier {
       if (_canTwoStepVia(mid, coord)) {
         return _executeTwoStepForward(mid, coord, isDrag: true);
       }
+      final wrongOrderOutcome = _checkBridgesWrongOrder(<GridCoord>[mid], coord);
+      if (wrongOrderOutcome != null) {
+        return wrongOrderOutcome;
+      }
     }
 
     _emitEvent(MoveEventType.blocked, coord: coord);
-    notifyListeners();
+    _safeNotifyListeners();
     return MoveOutcome.blocked;
   }
 
   /// Finalizes the current drag stroke.
   void endDrag() {
-    if (_undoPushedInCurrentDrag &&
-        _undoStack.isNotEmpty &&
-        listEquals(_undoStack.last, _path)) {
-      // Remove no-op stroke if the player dragged out and all the way back.
-      _undoStack.removeLast();
-    }
-    _dragActive = false;
-    _undoPushedInCurrentDrag = false;
-    _dragLastCoord = null;
+    if (_isDisposed) return;
+    _finishCurrentStroke(notifyOnCleanup: true);
   }
 
   /// Handles a single tap on [coord].
@@ -425,10 +570,11 @@ class GameController extends ChangeNotifier {
   /// - Tapping an earlier cell `path[i]` rewinds cleanly to `i`.
   /// - Tapping an unvisited cell adjacent to the current head advances by 1 cell.
   MoveOutcome tapCell(GridCoord coord) {
-    if (_isCompleted || !_level.isInBounds(coord)) {
+    if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
       return MoveOutcome.blocked;
     }
 
+    _finishCurrentStroke();
     _ensureTimerStarted();
 
     if (coord == _path.last) {
@@ -442,7 +588,7 @@ class GameController extends ChangeNotifier {
 
     if (_reachedEndWithEmptyCells) {
       _emitEvent(MoveEventType.blocked, coord: coord);
-      notifyListeners();
+      _safeNotifyListeners();
       return MoveOutcome.blocked;
     }
 
@@ -451,7 +597,7 @@ class GameController extends ChangeNotifier {
     }
 
     _emitEvent(MoveEventType.blocked, coord: coord);
-    notifyListeners();
+    _safeNotifyListeners();
     return MoveOutcome.blocked;
   }
 
@@ -459,7 +605,11 @@ class GameController extends ChangeNotifier {
 
   /// Reverts the last stroke, tap step, hint rewind, or reset.
   bool undo() {
-    if (_isCompleted || _undoStack.isEmpty) {
+    if (_isDisposed || _isCompleted) {
+      return false;
+    }
+    _finishCurrentStroke();
+    if (_undoStack.isEmpty) {
       return false;
     }
     final previous = _undoStack.removeLast();
@@ -471,15 +621,16 @@ class GameController extends ChangeNotifier {
       coord: _path.last,
       stepsChanged: (oldLen - _path.length).abs(),
     );
-    notifyListeners();
+    _safeNotifyListeners();
     return true;
   }
 
   /// Resets the board path back to `[level.startCoord]`.
   bool reset() {
-    if (_isCompleted) {
+    if (_isDisposed || _isCompleted) {
       return false;
     }
+    _finishCurrentStroke();
     if (_path.length <= 1 && _activeHint == null) {
       return false;
     }
@@ -494,7 +645,7 @@ class GameController extends ChangeNotifier {
       coord: _level.startCoord,
       stepsChanged: oldLen - 1,
     );
-    notifyListeners();
+    _safeNotifyListeners();
     return true;
   }
 
@@ -503,10 +654,11 @@ class GameController extends ChangeNotifier {
   /// If the player's current tail is a dead-end, automatically rewinds the
   /// invalid tail to the longest solvable prefix before illuminating the next moves.
   HintSuggestion? requestHint({int maxSteps = 3}) {
-    if (_isCompleted) {
+    if (_isDisposed || _isCompleted) {
       return null;
     }
 
+    _finishCurrentStroke();
     _ensureTimerStarted();
 
     final suggestion = HintEngine.computeHint(
@@ -532,14 +684,30 @@ class GameController extends ChangeNotifier {
       coord: suggestion.nextCell ?? _path.last,
       stepsChanged: rewoundCells,
     );
-    notifyListeners();
+    _safeNotifyListeners();
     return suggestion;
   }
 
   // --- Internal Move Validation & Execution ---
 
+  void _finishCurrentStroke({bool notifyOnCleanup = false}) {
+    var removedNoOp = false;
+    if (_undoPushedInCurrentDrag &&
+        _undoStack.isNotEmpty &&
+        listEquals(_undoStack.last, _path)) {
+      _undoStack.removeLast();
+      removedNoOp = true;
+    }
+    _dragActive = false;
+    _undoPushedInCurrentDrag = false;
+    _dragLastCoord = null;
+    if (notifyOnCleanup && removedNoOp) {
+      _safeNotifyListeners();
+    }
+  }
+
   void _ensureTimerStarted() {
-    if (!_isCompleted && !_isTimerPaused) {
+    if (!_isDisposed && !_isCompleted && !_isTimerPaused) {
       _startTimer();
     }
   }
@@ -621,15 +789,14 @@ class GameController extends ChangeNotifier {
     return _isLegalForwardOutcome(secondOutcome);
   }
 
-  MoveOutcome? _checkDiagonalWrongOrder(
-    GridCoord b1,
-    GridCoord b2,
+  MoveOutcome? _checkBridgesWrongOrder(
+    List<GridCoord> bridges,
     GridCoord target,
   ) {
     final targetCp = _level.checkpointAt(target);
     if (targetCp == null) return null;
 
-    for (final bridge in <GridCoord>[b1, b2]) {
+    for (final bridge in bridges) {
       final firstOutcome = _evaluateStep(
         bridge,
         occupied: _visitedCells,
@@ -648,7 +815,7 @@ class GameController extends ChangeNotifier {
             checkpointNumber: targetCp,
             expectedCheckpoint: _highestVisitedCheckpoint + 1,
           );
-          notifyListeners();
+          _safeNotifyListeners();
           return MoveOutcome.wrongNumberOrder;
         }
       }
@@ -674,19 +841,19 @@ class GameController extends ChangeNotifier {
         checkpointNumber: _level.checkpointAt(target),
         expectedCheckpoint: _highestVisitedCheckpoint + 1,
       );
-      notifyListeners();
+      _safeNotifyListeners();
       return outcome;
     }
 
     if (!_isLegalForwardOutcome(outcome)) {
       _emitEvent(MoveEventType.blocked, coord: target);
-      notifyListeners();
+      _safeNotifyListeners();
       return MoveOutcome.blocked;
     }
 
     _recordUndoSnapshot(isDrag: isDrag);
     _commitForwardCell(target, outcome);
-    notifyListeners();
+    _safeNotifyListeners();
     return outcome;
   }
 
@@ -713,7 +880,7 @@ class GameController extends ChangeNotifier {
     );
     _commitForwardCell(target, secondOutcome);
 
-    notifyListeners();
+    _safeNotifyListeners();
     return secondOutcome;
   }
 
@@ -757,6 +924,8 @@ class GameController extends ChangeNotifier {
         _isCompleted = true;
         _activeHint = null;
         _dragActive = false;
+        _undoPushedInCurrentDrag = false;
+        _dragLastCoord = null;
         _stopTimer();
         _recordWinProgress();
         _emitEvent(
@@ -809,7 +978,7 @@ class GameController extends ChangeNotifier {
       coord: _path.last,
       stepsChanged: removedCount,
     );
-    notifyListeners();
+    _safeNotifyListeners();
     return MoveOutcome.backtracked;
   }
 
@@ -833,32 +1002,92 @@ class GameController extends ChangeNotifier {
   }
 
   void _recordWinProgress() {
+    final recordedSeconds = elapsedSeconds;
     if (_mode == GameMode.campaign) {
       final levelNum = _level.levelNumber;
       final completed = Set<int>.of(_progress.completedCampaignLevels)
         ..add(levelNum);
       final times = Map<int, int>.of(_progress.bestTimesSeconds);
       final existingBest = times[levelNum];
-      if (existingBest == null || _elapsedSeconds < existingBest) {
-        times[levelNum] = _elapsedSeconds;
+      if (existingBest == null || recordedSeconds < existingBest) {
+        times[levelNum] = recordedSeconds;
+      }
+      if (!_hasHydrated) {
+        _preHydrationCompletedLevels.add(levelNum);
+        final pendingBest = _preHydrationBestTimes[levelNum];
+        if (pendingBest == null || recordedSeconds < pendingBest) {
+          _preHydrationBestTimes[levelNum] = recordedSeconds;
+        }
       }
       _progress = _progress.copyWith(
         completedCampaignLevels: completed,
         bestTimesSeconds: times,
       );
     } else {
+      if (!_hasHydrated) {
+        _preHydrationEndlessDelta++;
+      }
       _progress = _progress.copyWith(
         endlessCompletedCount: _progress.endlessCompletedCount + 1,
       );
     }
-    unawaited(_safeSaveProgress());
+    _scheduleSave();
   }
 
-  Future<void> _safeSaveProgress() async {
+  void _scheduleSave() {
+    _saveRequested = true;
+    _saveIdleCompleter ??= Completer<void>();
+    if (!_isSaving) {
+      unawaited(_drainSaveQueue());
+    }
+  }
+
+  Future<void> _scheduleSaveAndWait() {
+    _scheduleSave();
+    return _saveIdleCompleter?.future ?? Future<void>.value();
+  }
+
+  Future<void> _drainSaveQueue() async {
+    if (_isSaving) return;
+    _isSaving = true;
     try {
-      await _storage.saveProgress(_progress);
-    } catch (_) {
-      // Storage errors should never interrupt gameplay.
+      // Yield one microtask so synchronous bursts or an immediate loadProgress()
+      // coalesce into a single serialized write.
+      await Future<void>.microtask(() {});
+      while (_saveRequested) {
+        final pendingLoad = _activeLoadFuture;
+        if (pendingLoad != null) {
+          try {
+            await pendingLoad;
+          } catch (_) {}
+          if (!_saveRequested) break;
+        }
+        _saveRequested = false;
+        final snapshot = _progress;
+        try {
+          await _storage.saveProgress(snapshot);
+          _hasFlushedToStorage = true;
+        } catch (_) {
+          // Storage errors must never interrupt gameplay or stall future saves.
+        }
+      }
+    } finally {
+      _isSaving = false;
+      if (_saveRequested) {
+        unawaited(_drainSaveQueue());
+      } else {
+        final completer = _saveIdleCompleter;
+        _saveIdleCompleter = null;
+        if (completer != null && !completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+  }
+
+  void _safeNotifyListeners() {
+    if (!_isDisposed) {
+      notifyListeners();
     }
   }
 
@@ -886,6 +1115,7 @@ class GameController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_isDisposed) return;
     _isDisposed = true;
     _stopTimer();
     unawaited(_eventController.close());
