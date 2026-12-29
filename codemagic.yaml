@@ -1,0 +1,109 @@
+# Codemagic CI/CD configuration for Dots by Connect Games
+# Bundle ID / Application ID: com.connectgames.dots
+#
+# Required Codemagic dashboard setup (see docs/STORE_RELEASE_GUIDE.md):
+# 1. Teams / Integrations -> App Store Connect -> create integration named:
+#      codemagic_app_store_connect
+# 2. Environment variables group `google_play_credentials` (for Android):
+#      GCLOUD_SERVICE_ACCOUNT_CREDENTIALS  (Google Play service account JSON)
+#    and upload Android keystore reference named:
+#      connectgames_dots_keystore
+
+workflows:
+  ios-release:
+    name: Dots iOS Release (App Store & TestFlight)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: codemagic_app_store_connect
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.connectgames.dots
+      vars:
+        BUNDLE_ID: "com.connectgames.dots"
+        XCODE_WORKSPACE: "ios/Runner.xcworkspace"
+        XCODE_SCHEME: "Runner"
+        APP_STORE_APPLE_ID: 0000000000 # Replace with numeric Apple ID from App Store Connect
+      flutter: 3.24.0
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install Flutter dependencies
+        script: |
+          flutter pub get
+      - name: Run static analysis and unit tests
+        script: |
+          flutter analyze
+          flutter test
+      - name: Install CocoaPods dependencies
+        script: |
+          find ios -name "Podfile" -execdir pod install \;
+      - name: Apply Xcode signing profiles
+        script: |
+          xcode-project use-profiles
+      - name: Build signed IPA for App Store / TestFlight
+        script: |
+          BUILD_NUMBER=$(($(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0) + 1))
+          flutter build ipa --release \
+            --build-name=1.0.0 \
+            --build-number=$BUILD_NUMBER \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        beta_groups:
+          - Internal Testers
+        submit_to_app_store: false
+
+  android-release:
+    name: Dots Android Release (Google Play AAB & APK)
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - connectgames_dots_keystore
+      groups:
+        - google_play_credentials
+      vars:
+        PACKAGE_NAME: "com.connectgames.dots"
+      flutter: 3.24.0
+      java: 17
+    scripts:
+      - name: Configure Android key.properties from Codemagic keystore
+        script: |
+          cat > "$CM_BUILD_DIR/android/key.properties" <<EOF
+          storePassword=$CM_KEYSTORE_PASSWORD
+          keyPassword=$CM_KEY_PASSWORD
+          keyAlias=$CM_KEY_ALIAS
+          storeFile=$CM_KEYSTORE_PATH
+          EOF
+      - name: Install Flutter dependencies
+        script: |
+          flutter pub get
+      - name: Run static analysis and unit tests
+        script: |
+          flutter analyze
+          flutter test
+      - name: Build signed App Bundle (AAB) and APK
+        script: |
+          BUILD_NUMBER=$(($(google-play get-latest-build-number --package-name "$PACKAGE_NAME" --tracks=internal || echo 0) + 1))
+          flutter build appbundle --release \
+            --build-name=1.0.0 \
+            --build-number=$BUILD_NUMBER
+          flutter build apk --release \
+            --build-name=1.0.0 \
+            --build-number=$BUILD_NUMBER
+    artifacts:
+      - build/app/outputs/bundle/release/*.aab
+      - build/app/outputs/flutter-apk/*.apk
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true

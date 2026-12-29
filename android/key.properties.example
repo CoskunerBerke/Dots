@@ -1,0 +1,11 @@
+# Copy this file to `android/key.properties` (which is gitignored) and fill
+# in your Google Play upload keystore credentials. NEVER commit real secrets.
+#
+# Generate a keystore with:
+#   keytool -genkey -v -keystore android/upload-keystore.jks \
+#     -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyPassword=CHANGE_ME_KEY_PASSWORD
+keyAlias=upload
+storeFile=../upload-keystore.jks
