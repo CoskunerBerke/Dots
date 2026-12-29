@@ -41,7 +41,11 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
   Widget build(BuildContext context) {
     final LevelProgress progress = widget.controller.progress;
     final List<PuzzleLevel> levels = widget.controller.campaignLevels;
-    final int completedCount = progress.completedCampaignLevels.length;
+    final int completedCount = levels
+        .where(
+          (PuzzleLevel l) => progress.isCampaignLevelCompleted(l.levelNumber),
+        )
+        .length;
 
     return SafeArea(
       top: false,
@@ -122,36 +126,52 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    // Campaign 1..10 compact 2-column grid (all 10 + Endless fit cleanly)
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: levels.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 9,
-                        childAspectRatio: 2.55,
-                      ),
-                      itemBuilder: (BuildContext context, int index) {
-                        final PuzzleLevel level = levels[index];
-                        final bool isCurrent =
-                            widget.controller.mode == GameMode.campaign &&
-                            widget.controller.campaignIndex == index;
-                        final bool isCompleted = progress
-                            .isCampaignLevelCompleted(level.levelNumber);
-                        final int? bestTime = progress
-                            .bestTimeForCampaignLevel(level.levelNumber);
+                    // Campaign 1..10 responsive grid (1-column fallback on narrow or large-text screens)
+                    LayoutBuilder(
+                      builder: (
+                        BuildContext context,
+                        BoxConstraints gridConstraints,
+                      ) {
+                        final double scaledFont =
+                            MediaQuery.textScalerOf(context).scale(14.0);
+                        final int crossAxisCount =
+                            (gridConstraints.maxWidth < 330 || scaledFont > 18.0)
+                                ? 1
+                                : 2;
+                        final double aspectRatio =
+                            crossAxisCount == 1 ? 4.4 : 2.55;
 
-                        return _CampaignLevelCard(
-                          level: level,
-                          isCurrent: isCurrent,
-                          isCompleted: isCompleted,
-                          bestTimeSeconds: bestTime,
-                          onTap: () => _selectAndClose(
-                            () => widget.onSelectCampaign(index),
+                        return GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: levels.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: crossAxisCount,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 9,
+                            childAspectRatio: aspectRatio,
                           ),
+                          itemBuilder: (BuildContext context, int index) {
+                            final PuzzleLevel level = levels[index];
+                            final bool isCurrent =
+                                widget.controller.mode == GameMode.campaign &&
+                                widget.controller.campaignIndex == index;
+                            final bool isCompleted = progress
+                                .isCampaignLevelCompleted(level.levelNumber);
+                            final int? bestTime = progress
+                                .bestTimeForCampaignLevel(level.levelNumber);
+
+                            return _CampaignLevelCard(
+                              level: level,
+                              isCurrent: isCurrent,
+                              isCompleted: isCompleted,
+                              bestTimeSeconds: bestTime,
+                              onTap: () => _selectAndClose(
+                                () => widget.onSelectCampaign(index),
+                              ),
+                            );
+                          },
                         );
                       },
                     ),
@@ -336,37 +356,25 @@ class _CampaignLevelCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Row(
                       children: <Widget>[
-                        Text(
-                          '${level.rows}×${level.cols}',
-                          style: DotsTypography.tabular(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: DotsColors.inkMuted,
-                            letterSpacing: 0.2,
+                        Flexible(
+                          child: Text(
+                            bestTimeSeconds != null
+                                ? '${level.rows}×${level.cols} · ${DotsCopy.formatDuration(bestTimeSeconds!)}'
+                                : '${level.rows}×${level.cols}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DotsTypography.tabular(
+                              fontSize: 11,
+                              fontWeight: bestTimeSeconds != null
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                              color: bestTimeSeconds != null
+                                  ? DotsColors.inkSecondary
+                                  : DotsColors.inkMuted,
+                              letterSpacing: 0.2,
+                            ),
                           ),
                         ),
-                        if (bestTimeSeconds != null) ...<Widget>[
-                          Text(
-                            ' · ',
-                            style: DotsTypography.body(
-                              fontSize: 11,
-                              color: DotsColors.inkMuted,
-                            ),
-                          ),
-                          Flexible(
-                            child: Text(
-                              DotsCopy.formatDuration(bestTimeSeconds!),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: DotsTypography.tabular(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: DotsColors.inkSecondary,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ],

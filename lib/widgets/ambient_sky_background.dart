@@ -32,17 +32,26 @@ class _AmbientSkyBackgroundState extends State<AmbientSkyBackground>
       vsync: this,
       duration: DotsMotion.ambientCloudDrift,
     );
-    if (widget.animate) {
-      _driftController.repeat();
-    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimationState();
   }
 
   @override
   void didUpdateWidget(covariant AmbientSkyBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate && !_driftController.isAnimating) {
+    _syncAnimationState();
+  }
+
+  void _syncAnimationState() {
+    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final bool shouldAnimate = widget.animate && !reducedMotion;
+    if (shouldAnimate && !_driftController.isAnimating) {
       _driftController.repeat();
-    } else if (!widget.animate && _driftController.isAnimating) {
+    } else if (!shouldAnimate && _driftController.isAnimating) {
       _driftController.stop();
     }
   }

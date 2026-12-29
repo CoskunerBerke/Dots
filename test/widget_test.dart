@@ -86,6 +86,7 @@ void main() {
       expect(find.text(DotsCopy.resetLabel), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
       await sound.dispose();
     }
@@ -411,6 +412,119 @@ void main() {
 
     expect(find.text('SEVİYE 3'), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
+
+    // Verify top HUD icon pills have >= 44x44 mobile touch targets
+    final Size soundBtnSize =
+        tester.getSize(find.byKey(const ValueKey<String>('hud_sound_btn')));
+    expect(soundBtnSize.width, greaterThanOrEqualTo(44.0));
+    expect(soundBtnSize.height, greaterThanOrEqualTo(44.0));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('Compact landscape viewports render cleanly with zero overflow including VictoryOverlay', (
+    WidgetTester tester,
+  ) async {
+    final List<Size> landscapeViewports = <Size>[
+      const Size(667, 375), // iPhone SE landscape
+      const Size(640, 360), // Android compact landscape
+      const Size(568, 320), // Ultra-compact landscape
+    ];
+
+    for (final Size viewport in landscapeViewports) {
+      tester.view.physicalSize = viewport;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final GameController controller = GameController(
+        storage: InMemoryStorageService(),
+        autoStartTimer: false,
+      );
+      final SoundEngine sound = SoundEngine(enableAudio: false);
+
+      await tester.pumpWidget(
+        buildTestableApp(
+          controller: controller,
+          soundEngine: sound,
+          surfaceSize: viewport,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('SEVİYE 1'), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Complete Level 1 and verify VictoryOverlay also fits without overflow
+      final List<GridCoord> sol = controller.level.canonicalSolution;
+      for (var i = 1; i < sol.length; i++) {
+        controller.tapCell(sol[i]);
+      }
+      await tester.pump(DotsMotion.winModalDelay + const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 420));
+
+      expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      await sound.dispose();
+    }
+  });
+
+  testWidgets('Endless replay preserves SONSUZ index via replayCurrentLevel and reduced motion settles', (
+    WidgetTester tester,
+  ) async {
+    const Size size = Size(393, 852);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    controller.startEndlessLevel(gridSize: 3, seed: 42);
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    // Enable ambient animations but set disableAnimations=true via MediaQuery
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: size, disableAnimations: true),
+        child: DotsApp(
+          controller: controller,
+          soundEngine: sound,
+          enableAmbientAnimations: true,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('SONSUZ #1'), findsOneWidget);
+    final String initialLevelId = controller.level.id;
+
+    // Solve endless level
+    final List<GridCoord> sol = controller.level.canonicalSolution;
+    for (var i = 1; i < sol.length; i++) {
+      controller.tapCell(sol[i]);
+    }
+    await tester.pump(DotsMotion.winModalDelay + const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 420));
+
+    expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsOneWidget);
+
+    // Tap Tekrar Oyna -> replays same puzzle while preserving SONSUZ #1
+    await tester.tap(find.byKey(const ValueKey<String>('victory_replay_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(controller.mode, GameMode.endless);
+    expect(controller.endlessIndex, 1);
+    expect(controller.level.id, initialLevelId);
+    expect(controller.isCompleted, isFalse);
+    expect(find.text('SONSUZ #1'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();

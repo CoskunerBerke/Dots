@@ -36,6 +36,7 @@ class PuzzleBoard extends StatefulWidget {
 class _PuzzleBoardState extends State<PuzzleBoard>
     with TickerProviderStateMixin {
   static const double _framePadding = 10.0;
+  static const double _frameBorderWidth = 1.2;
   static const double _frameLipHeight = 4.5;
   static const double _frameRadius = 22.0;
   static const double _trayRadius = 14.0;
@@ -86,13 +87,16 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       vsync: this,
       duration: DotsMotion.activeHaloBreath,
     );
-    if (widget.enableAmbientAnimations) {
-      _ambientController.repeat();
-    }
 
     _effectTicker = createTicker(_onEffectTick);
     _attachController(widget.controller);
     _syncVisualsFromController(snap: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAmbientAnimation();
   }
 
   @override
@@ -102,14 +106,20 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       _detachController(oldWidget.controller);
       _attachController(widget.controller);
       _resetAllEffects(snapToStart: true);
+      _paintVersion++;
     }
-    if (widget.enableAmbientAnimations &&
-        !widget.controller.isCompleted &&
-        !_ambientController.isAnimating) {
+    _syncAmbientAnimation();
+  }
+
+  void _syncAmbientAnimation() {
+    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final bool shouldAnimate =
+        widget.enableAmbientAnimations &&
+        !reducedMotion &&
+        !widget.controller.isCompleted;
+    if (shouldAnimate && !_ambientController.isAnimating) {
       _ambientController.repeat();
-    } else if ((!widget.enableAmbientAnimations ||
-            widget.controller.isCompleted) &&
-        _ambientController.isAnimating) {
+    } else if (!shouldAnimate && _ambientController.isAnimating) {
       _ambientController.stop();
     }
   }
@@ -144,13 +154,8 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       _activePointerId = null;
       _liveDragLocal = null;
       _lastPointerLocal = null;
-      if (_ambientController.isAnimating) {
-        _ambientController.stop();
-      }
-    } else if (widget.enableAmbientAnimations &&
-        !_ambientController.isAnimating) {
-      _ambientController.repeat();
     }
+    _syncAmbientAnimation();
     _ensureTickerActive();
     setState(() {
       _paintVersion++;
@@ -353,8 +358,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
         _wiggles.isNotEmpty ||
         _expectedPulses.isNotEmpty ||
         _blockedNudge != null ||
-        _victoryPetals.isNotEmpty ||
-        _activePointerId != null) {
+        _victoryPetals.isNotEmpty) {
       return true;
     }
 
@@ -381,7 +385,8 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     if (_visualTipGrid != null && (_visualTipGrid! - headGrid).distance > 0.004) {
       return true;
     }
-    if (_elasticPullPixels.distance > 0.25) {
+    final Offset targetElastic = _computeTargetElasticPull();
+    if ((_elasticPullPixels - targetElastic).distance > 0.25) {
       return true;
     }
     return false;
@@ -496,7 +501,8 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   }
 
   double get _innerGridDimension =>
-      (widget.boardSize - _framePadding * 2).clamp(120.0, 600.0);
+      (widget.boardSize - (_framePadding + _frameBorderWidth) * 2)
+          .clamp(120.0, 600.0);
 
   double _cellSizeFor(PuzzleLevel level) {
     final int maxDim = math.max(level.rows, level.cols);
@@ -571,13 +577,25 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       final double fx = (clampedX - col * cellSize) / cellSize;
       final double fy = (clampedY - row * cellSize) / cellSize;
 
-      // Orthogonal entry: tiny margin for crisp zero-lag feel.
-      // Diagonal entry (corner-cutting): slightly wider inset so straight
-      // drags hugging a grid line never snag adjacent diagonal corners.
+      // Only guard interior grid seams so outer board perimeter swipes are
+      // never blocked. Orthogonal moves stay ultra-responsive (ignoring outer
+      // edges and only softening exact interior corner vertices); diagonal
+      // corner-cuts require stepping slightly clear of interior seams.
       final bool isOrthogonal = head.isOrthogonallyAdjacentTo(candidate);
-      final double margin = isOrthogonal ? 0.05 : 0.15;
-      if (fx < margin || fx > 1.0 - margin || fy < margin || fy > 1.0 - margin) {
-        return null;
+      final double margin = isOrthogonal ? 0.06 : 0.15;
+      final bool nearInteriorX =
+          (col > 0 && fx < margin) || (col < level.cols - 1 && fx > 1.0 - margin);
+      final bool nearInteriorY =
+          (row > 0 && fy < margin) || (row < level.rows - 1 && fy > 1.0 - margin);
+
+      if (isOrthogonal) {
+        if (nearInteriorX && nearInteriorY) {
+          return null;
+        }
+      } else {
+        if (nearInteriorX || nearInteriorY) {
+          return null;
+        }
       }
     }
 
@@ -600,12 +618,19 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     );
     if (coord != null) {
       _lastSubmittedCoord = coord;
+      final int? prevSeq = widget.controller.lastEvent?.sequence;
       final MoveOutcome outcome = widget.controller.beginDragAt(coord);
-      if (outcome == MoveOutcome.blocked) {
+      // Only defer a tapCell fallback on pointer-up when beginDragAt did not
+      // already emit an event (avoids duplicate blocked events on early-end taps).
+      if (outcome == MoveOutcome.blocked &&
+          widget.controller.lastEvent?.sequence == prevSeq) {
         _beganBlockedOnCoord = coord;
       }
     }
     _ensureTickerActive();
+    setState(() {
+      _paintVersion++;
+    });
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
@@ -674,6 +699,11 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     _beganBlockedOnCoord = null;
     widget.controller.endDrag();
     _ensureTickerActive();
+    if (mounted) {
+      setState(() {
+        _paintVersion++;
+      });
+    }
   }
 
   /// Computes smooth rainbow color for every index along [path] interpolating
@@ -742,8 +772,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     return result;
   }
 
-  TextPainter _getNumeralPainter(int number, double fontSize) {
-    final String key = '${number}_${fontSize.toStringAsFixed(1)}';
+  TextPainter _getNumeralPainter(int number, double baseFontSize) {
+    final int quantized = (baseFontSize * 2.0).round();
+    final String key = '${number}_$quantized';
     final TextPainter? cached = _numeralCache[key];
     if (cached != null) {
       return cached;
@@ -752,14 +783,14 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       text: TextSpan(
         text: '$number',
         style: DotsTypography.tileNumeral(
-          fontSize: fontSize,
+          fontSize: quantized / 2.0,
           isTwoDigit: number >= 10,
         ),
       ),
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
     )..layout();
-    if (_numeralCache.length > 48) {
+    if (_numeralCache.length > 64) {
       for (final TextPainter old in _numeralCache.values) {
         old.dispose();
       }
@@ -814,7 +845,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
                 borderRadius: BorderRadius.circular(_frameRadius),
                 border: Border.all(
                   color: const Color(0xFFEEE5D4),
-                  width: 1.2,
+                  width: _frameBorderWidth,
                 ),
               ),
               child: Semantics(
@@ -1104,6 +1135,13 @@ class _PuzzleBoardPainter extends CustomPainter {
     );
   }
 
+  static final SpringSimulation _victoryWaveSim = SpringSimulation(
+    DotsMotion.celebrationWave,
+    0.0,
+    0.0,
+    2.6,
+  );
+
   double _victoryWaveScaleForIndex(int pathIndex) {
     final double? elapsed = victoryWaveElapsed;
     if (elapsed == null) return 1.0;
@@ -1111,13 +1149,7 @@ class _PuzzleBoardPainter extends CustomPainter {
         pathIndex * (DotsMotion.winWaveStagger.inMilliseconds / 1000.0);
     final double localT = elapsed - delay;
     if (localT <= 0.0 || localT > 0.72) return 1.0;
-    final SpringSimulation sim = SpringSimulation(
-      DotsMotion.celebrationWave,
-      0.0,
-      0.0,
-      2.6,
-    );
-    return (1.0 + sim.x(localT)).clamp(0.95, 1.18);
+    return (1.0 + _victoryWaveSim.x(localT)).clamp(0.95, 1.18);
   }
 
   double _victoryWavePulseForIndex(int pathIndex) {
@@ -1491,17 +1523,22 @@ class _PuzzleBoardPainter extends CustomPainter {
       );
       canvas.restore();
 
-      // Crisp centered Fredoka white numeral on the tile face
+      // Crisp centered Fredoka white numeral cached at base size & canvas-scaled
       final double fontRatio = level.cols <= 3
           ? 0.45
           : (level.cols == 4 ? 0.43 : 0.41);
-      final double fontSize = (cellSize * fontRatio * scale).clamp(16.0, 44.0);
-      final TextPainter textPainter = getNumeralPainter(number, fontSize);
-      final Offset textOffset = Offset(
-        faceRect.center.dx - textPainter.width / 2.0,
-        faceRect.center.dy - textPainter.height / 2.0 + 0.5,
+      final double baseFontSize = (cellSize * fontRatio).clamp(16.0, 44.0);
+      final TextPainter textPainter = getNumeralPainter(number, baseFontSize);
+      canvas.save();
+      canvas.translate(faceRect.center.dx, faceRect.center.dy + 0.5);
+      if ((scale - 1.0).abs() > 0.001) {
+        canvas.scale(scale);
+      }
+      textPainter.paint(
+        canvas,
+        Offset(-textPainter.width / 2.0, -textPainter.height / 2.0),
       );
-      textPainter.paint(canvas, textOffset);
+      canvas.restore();
     }
   }
 

@@ -41,7 +41,6 @@ class DotsTopHud extends StatelessWidget {
               tooltip: DotsCopy.levelsTitle,
               onTap: onOpenLevelPicker,
             ),
-            const SizedBox(width: 6),
             _QuietIconPill(
               key: const ValueKey<String>('hud_help_btn'),
               icon: Icons.help_outline_rounded,
@@ -50,7 +49,7 @@ class DotsTopHud extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
         Expanded(
           child: Center(
             child: Semantics(
@@ -62,6 +61,7 @@ class DotsTopHud extends StatelessWidget {
                 onTap: onOpenLevelPicker,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
+                  constraints: const BoxConstraints(minHeight: 40),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 7,
@@ -101,7 +101,7 @@ class DotsTopHud extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 4),
         // Symmetric 2-icon right cluster
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -117,7 +117,6 @@ class DotsTopHud extends StatelessWidget {
               active: controller.soundEnabled,
               onTap: onToggleSound,
             ),
-            const SizedBox(width: 6),
             _QuietIconPill(
               key: const ValueKey<String>('hud_haptics_btn'),
               icon: controller.hapticsEnabled
@@ -276,24 +275,30 @@ class _QuietIconPill extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: active
-                  ? DotsColors.pillSurface.withOpacity(0.92)
-                  : DotsColors.actionBtnDisabled.withOpacity(0.75),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: DotsColors.pillBorder,
-                width: 1.2,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: active
+                      ? DotsColors.pillSurface.withOpacity(0.92)
+                      : DotsColors.actionBtnDisabled.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: DotsColors.pillBorder,
+                    width: 1.2,
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: active ? DotsColors.inkPrimary : DotsColors.inkMuted,
+                ),
               ),
-            ),
-            child: Icon(
-              icon,
-              size: 19,
-              color: active ? DotsColors.inkPrimary : DotsColors.inkMuted,
             ),
           ),
         ),

@@ -61,6 +61,16 @@ class _TactileKeycapButtonState extends State<TactileKeycapButton>
   }
 
   @override
+  void didUpdateWidget(covariant TactileKeycapButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Never leave a keycap stuck depressed if disabled mid-press.
+    if (!_enabled && (_isPressed || _pressController.value.abs() > 0.001)) {
+      _isPressed = false;
+      _animateTo(0.0);
+    }
+  }
+
+  @override
   void dispose() {
     _pressController.dispose();
     super.dispose();
@@ -221,6 +231,7 @@ class TactileDockAction extends StatelessWidget {
     this.iconColor = DotsColors.inkPrimary,
     this.badgeText,
     this.accentGlow = false,
+    this.compact = false,
   });
 
   final IconData icon;
@@ -229,10 +240,14 @@ class TactileDockAction extends StatelessWidget {
   final Color iconColor;
   final String? badgeText;
   final bool accentGlow;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final bool enabled = onPressed != null;
+    final double keyWidth = compact ? 52 : 60;
+    final double keyHeight = compact ? 42 : 50;
+    final double iconSize = compact ? 21 : 24;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -241,10 +256,10 @@ class TactileDockAction extends StatelessWidget {
           clipBehavior: Clip.none,
           children: <Widget>[
             TactileKeycapButton(
-              width: 60,
-              height: 50,
-              borderRadius: 16,
-              lipHeight: 4.0,
+              width: keyWidth,
+              height: keyHeight,
+              borderRadius: compact ? 14 : 16,
+              lipHeight: compact ? 3.5 : 4.0,
               padding: EdgeInsets.zero,
               faceColor: accentGlow
                   ? const Color(0xFFF9EED2)
@@ -259,7 +274,7 @@ class TactileDockAction extends StatelessWidget {
               onPressed: onPressed,
               child: Icon(
                 icon,
-                size: 24,
+                size: iconSize,
                 color: enabled ? iconColor : DotsColors.inkMuted,
               ),
             ),
@@ -291,14 +306,16 @@ class TactileDockAction extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: 6),
+        SizedBox(height: compact ? 4 : 6),
         AnimatedOpacity(
           duration: const Duration(milliseconds: 160),
           opacity: enabled ? 1.0 : 0.45,
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: DotsTypography.body(
-              fontSize: 12,
+              fontSize: compact ? 11 : 12,
               fontWeight: FontWeight.w700,
               color: DotsColors.inkSecondary,
             ),

@@ -29,8 +29,13 @@ class VictoryOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final PuzzleLevel level = controller.level;
     final bool isCampaign = controller.mode == GameMode.campaign;
-    final bool isCampaignFinale =
+    final bool allCampaignCompleted = controller.campaignLevels.every(
+      (PuzzleLevel l) =>
+          controller.progress.isCampaignLevelCompleted(l.levelNumber),
+    );
+    final bool isLastCampaignLevel =
         isCampaign && !controller.hasNextCampaignLevel;
+    final bool isCampaignFinale = isLastCampaignLevel && allCampaignCompleted;
 
     final int headlineSeed = isCampaign
         ? level.levelNumber + controller.progress.completedCampaignLevels.length
@@ -46,7 +51,7 @@ class VictoryOverlay extends StatelessWidget {
         : null;
 
     final String primaryCta = isCampaign
-        ? (isCampaignFinale ? DotsCopy.enterEndlessCta : DotsCopy.nextLevelCta)
+        ? (isLastCampaignLevel ? DotsCopy.enterEndlessCta : DotsCopy.nextLevelCta)
         : DotsCopy.nextEndlessCta;
 
     return TweenAnimationBuilder<double>(
@@ -90,28 +95,33 @@ class VictoryOverlay extends StatelessWidget {
           ],
         );
       },
-      child: Container(
-        key: const ValueKey<String>('victory_overlay_card'),
-        padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
-        decoration: BoxDecoration(
-          color: DotsColors.sheetSurface.withOpacity(0.97),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: DotsColors.pillBorder,
-            width: 1.6,
-          ),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-              color: Color(0x2E4A3F35),
-              offset: Offset(0, 14),
-              blurRadius: 32,
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+        child: Container(
+          key: const ValueKey<String>('victory_overlay_card'),
+          decoration: BoxDecoration(
+            color: DotsColors.sheetSurface.withOpacity(0.97),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: DotsColors.pillBorder,
+              width: 1.6,
+            ),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                color: Color(0x2E4A3F35),
+                offset: Offset(0, 14),
+                blurRadius: 32,
+              ),
+            ],
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
             // Subtle sunlit rainbow dot bar
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -290,6 +300,8 @@ class VictoryOverlay extends StatelessWidget {
               ),
             ),
           ],
+            ),
+          ),
         ),
       ),
     );

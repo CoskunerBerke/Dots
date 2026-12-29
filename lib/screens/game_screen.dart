@@ -22,7 +22,8 @@ import '../widgets/victory_overlay.dart';
 ///
 /// Launches directly onto the interactive board (no splash or logo gate),
 /// orchestrating lifecycle timer pause/resume, `SoundEngine` event routing,
-/// calm feedback toasts, modal sheets, and the victory celebration sequence.
+/// calm feedback toasts, responsive portrait & landscape layouts, modal sheets,
+/// and the victory celebration sequence.
 class GameScreen extends StatefulWidget {
   const GameScreen({
     super.key,
@@ -61,6 +62,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   bool _isNewRecord = false;
   int? _previousBestTime;
   bool _isSheetOpen = false;
+  bool _wasTimerRunningBeforeSheet = false;
+  bool _userInteractedOrSelectedLevel = false;
+  bool _handlingVictoryAction = false;
 
   @override
   void initState() {
@@ -138,9 +142,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     _syncSoundSettings();
 
-    // Auto-resume highest unlocked level on returning launches when caller did
-    // not pin a specific initialCampaignIndex and the player hasn't moved yet.
-    if (widget.initialCampaignIndex == null &&
+    // Auto-resume highest unlocked level on returning launches only when the
+    // caller did not pin an initial level, no sheet is open, and the player
+    // has not interacted or manually selected a level yet.
+    if (!_userInteractedOrSelectedLevel &&
+        !_isSheetOpen &&
+        widget.initialCampaignIndex == null &&
         _controller.mode == GameMode.campaign &&
         _controller.path.length == 1 &&
         !_controller.isCompleted) {
@@ -154,7 +161,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       }
     }
 
-    _snapshotPreviousBest();
+    if (!_controller.isCompleted) {
+      _snapshotPreviousBest();
+    }
   }
 
   void _syncSoundSettings() {
@@ -175,6 +184,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void _onControllerUpdated() {
     if (!mounted) return;
     _syncSoundSettings();
+    if (_controller.path.length > 1) {
+      _userInteractedOrSelectedLevel = true;
+    }
+    if (!_controller.isCompleted) {
+      _snapshotPreviousBest();
+    }
     setState(() {});
   }
 
@@ -184,6 +199,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
     switch (event.type) {
       case MoveEventType.wrongOrder:
+        _userInteractedOrSelectedLevel = true;
         final int expected =
             event.expectedCheckpoint ?? _controller.nextExpectedCheckpoint;
         _showCalmToast(
@@ -191,14 +207,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           warmAccent: false,
         );
       case MoveEventType.reachedEndIncomplete:
+        _userInteractedOrSelectedLevel = true;
         _showCalmToast(DotsCopy.fillAllCells, warmAccent: true);
       case MoveEventType.hintApplied:
+        _userInteractedOrSelectedLevel = true;
         final String copy = event.stepsChanged > 0
             ? DotsCopy.hintRewound
             : DotsCopy.hintApplied;
         _showCalmToast(copy, warmAccent: true);
       case MoveEventType.levelLoaded:
         _victoryDelayTimer?.cancel();
+        _handlingVictoryAction = false;
         _clearToast();
         _snapshotPreviousBest();
         setState(() {
@@ -207,11 +226,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         });
       case MoveEventType.reset:
         _victoryDelayTimer?.cancel();
+        _handlingVictoryAction = false;
         _clearToast();
         setState(() {
           _showVictoryOverlay = false;
         });
       case MoveEventType.levelWon:
+        _userInteractedOrSelectedLevel = true;
         _clearToast();
         final bool beatRecord = _controller.mode == GameMode.campaign &&
             (_previousBestTime == null ||
@@ -227,6 +248,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       case MoveEventType.stepForward:
       case MoveEventType.stepBack:
       case MoveEventType.checkpointHit:
+        _userInteractedOrSelectedLevel = true;
       case MoveEventType.blocked:
         break;
     }
@@ -271,8 +293,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openLevelPicker() async {
+    if (_isSheetOpen) return;
     _isSheetOpen = true;
+    _wasTimerRunningBeforeSheet = _controller.isTimerRunning;
     _controller.pauseTimer();
+
+    var selectedNewLevel = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -282,23 +308,34 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         return LevelPickerSheet(
           controller: _controller,
           onSelectCampaign: (int index) {
+            selectedNewLevel = true;
+            _userInteractedOrSelectedLevel = true;
             _controller.loadCampaignLevel(index);
           },
           onStartEndless: (int gridSize) {
+            selectedNewLevel = true;
+            _userInteractedOrSelectedLevel = true;
             _controller.startEndlessLevel(gridSize: gridSize);
           },
         );
       },
     );
+
     _isSheetOpen = false;
-    if (mounted && !_controller.isCompleted) {
+    if (mounted &&
+        !_controller.isCompleted &&
+        !selectedNewLevel &&
+        _wasTimerRunningBeforeSheet) {
       _controller.resumeTimer();
     }
   }
 
   Future<void> _openHowToPlay() async {
+    if (_isSheetOpen) return;
     _isSheetOpen = true;
+    _wasTimerRunningBeforeSheet = _controller.isTimerRunning;
     _controller.pauseTimer();
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -306,13 +343,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       barrierColor: DotsColors.modalScrim,
       builder: (BuildContext sheetContext) => const HowToPlaySheet(),
     );
+
     _isSheetOpen = false;
-    if (mounted && !_controller.isCompleted) {
+    if (mounted && !_controller.isCompleted && _wasTimerRunningBeforeSheet) {
       _controller.resumeTimer();
     }
   }
 
   void _handleNextLevel() {
+    if (_handlingVictoryAction) return;
+    _handlingVictoryAction = true;
+    _userInteractedOrSelectedLevel = true;
     _victoryDelayTimer?.cancel();
     setState(() {
       _showVictoryOverlay = false;
@@ -321,18 +362,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   void _handleReplay() {
+    if (_handlingVictoryAction) return;
+    _handlingVictoryAction = true;
+    _userInteractedOrSelectedLevel = true;
     _victoryDelayTimer?.cancel();
     setState(() {
       _showVictoryOverlay = false;
     });
-    if (_controller.mode == GameMode.campaign) {
-      _controller.loadCampaignLevel(_controller.campaignIndex);
-    } else {
-      _controller.startEndlessLevel(
-        gridSize: _controller.level.rows,
-        seed: _controller.level.seed,
-      );
-    }
+    _controller.replayCurrentLevel();
   }
 
   @override
@@ -352,117 +389,26 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
             ExcludeSemantics(
               excluding: _showVictoryOverlay && _controller.isCompleted,
               child: SafeArea(
-                child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                    child: LayoutBuilder(
-                      builder: (
-                        BuildContext context,
-                        BoxConstraints constraints,
-                      ) {
-                        const double reservedVerticalChrome = 232.0;
-                        final double maxBoardH = math.max(
-                          170.0,
-                          constraints.maxHeight - reservedVerticalChrome,
-                        );
-                        final double maxBoardW = constraints.maxWidth;
-                        final double boardSize = math
-                            .min(maxBoardW, maxBoardH)
-                            .clamp(170.0, 420.0);
+                child: LayoutBuilder(
+                  builder: (
+                    BuildContext context,
+                    BoxConstraints outerConstraints,
+                  ) {
+                    final bool isCompactLandscape =
+                        outerConstraints.maxHeight < 470 &&
+                        outerConstraints.maxWidth > outerConstraints.maxHeight;
 
-                        return Column(
-                          children: <Widget>[
-                            DotsTopHud(
-                              controller: _controller,
-                              onOpenLevelPicker: _openLevelPicker,
-                              onToggleSound: _toggleSound,
-                              onToggleHaptics: _toggleHaptics,
-                              onOpenHowToPlay: _openHowToPlay,
-                            ),
-                            const Spacer(flex: 2),
-
-                            // Docked timer pill & quiet progress strip flush above board
-                            BoardStatusStrip(
-                              controller: _controller,
-                              boardWidth: boardSize,
-                            ),
-                            const SizedBox(height: 8),
-
-                            // Centerpiece 60-120fps tactile board
-                            PuzzleBoard(
-                              controller: _controller,
-                              boardSize: boardSize,
-                              enableAmbientAnimations:
-                                  widget.enableAmbientAnimations,
-                            ),
-                            const SizedBox(height: 14),
-
-                            // Reserved calm feedback slot (zero layout jump!)
-                            SizedBox(
-                              height: 34,
-                              child: Center(
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 220),
-                                  switchInCurve: DotsMotion.calmOut,
-                                  switchOutCurve: Curves.easeIn,
-                                  child: _buildFeedbackSlot(
-                                    showLevelOneHint: showLevelOneHint,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // Bottom 3D tactile action dock (İpucu · Geri Al · Sıfırla)
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: <Widget>[
-                                TactileDockAction(
-                                  key: const ValueKey<String>('dock_hint_btn'),
-                                  icon: Icons.lightbulb_outline_rounded,
-                                  label: DotsCopy.hintLabel,
-                                  iconColor: _controller.activeHint != null
-                                      ? DotsColors.goldBadgeInk
-                                      : DotsColors.inkPrimary,
-                                  accentGlow: _controller.activeHint != null,
-                                  onPressed: _controller.isCompleted
-                                      ? null
-                                      : () => _controller.requestHint(),
-                                ),
-                                const SizedBox(width: 18),
-                                TactileDockAction(
-                                  key: const ValueKey<String>('dock_undo_btn'),
-                                  icon: Icons.undo_rounded,
-                                  label: DotsCopy.undoLabel,
-                                  onPressed: _controller.canUndo
-                                      ? () => _controller.undo()
-                                      : null,
-                                ),
-                                const SizedBox(width: 18),
-                                TactileDockAction(
-                                  key: const ValueKey<String>('dock_reset_btn'),
-                                  icon: Icons.refresh_rounded,
-                                  label: DotsCopy.resetLabel,
-                                  onPressed: _controller.canReset
-                                      ? () => _controller.reset()
-                                      : null,
-                                ),
-                              ],
-                            ),
-
-                            const Spacer(flex: 3),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
+                    if (isCompactLandscape) {
+                      return _buildLandscapeLayout(
+                        outerConstraints,
+                        showLevelOneHint: showLevelOneHint,
+                      );
+                    }
+                    return _buildPortraitLayout(
+                      showLevelOneHint: showLevelOneHint,
+                    );
+                  },
                 ),
-              ),
               ),
             ),
 
@@ -477,6 +423,203 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPortraitLayout({required bool showLevelOneHint}) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              const double reservedVerticalChrome = 240.0;
+              final double maxBoardH = math.max(
+                170.0,
+                constraints.maxHeight - reservedVerticalChrome,
+              );
+              final double maxBoardW = constraints.maxWidth;
+              final double boardSize =
+                  math.min(maxBoardW, maxBoardH).clamp(170.0, 420.0);
+
+              return Column(
+                children: <Widget>[
+                  DotsTopHud(
+                    controller: _controller,
+                    onOpenLevelPicker: _openLevelPicker,
+                    onToggleSound: _toggleSound,
+                    onToggleHaptics: _toggleHaptics,
+                    onOpenHowToPlay: _openHowToPlay,
+                  ),
+                  const Spacer(flex: 2),
+
+                  // Docked timer pill & quiet progress strip flush above board
+                  BoardStatusStrip(
+                    controller: _controller,
+                    boardWidth: boardSize,
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Centerpiece 60-120fps tactile board
+                  PuzzleBoard(
+                    controller: _controller,
+                    boardSize: boardSize,
+                    enableAmbientAnimations: widget.enableAmbientAnimations,
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Reserved calm feedback slot (zero layout jump!)
+                  SizedBox(
+                    height: 34,
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: DotsMotion.calmOut,
+                        switchOutCurve: Curves.easeIn,
+                        child: _buildFeedbackSlot(
+                          showLevelOneHint: showLevelOneHint,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Bottom 3D tactile action dock (İpucu · Geri Al · Sıfırla)
+                  _buildActionDock(compact: false),
+
+                  const Spacer(flex: 3),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLandscapeLayout(
+    BoxConstraints outerConstraints, {
+    required bool showLevelOneHint,
+  }) {
+    final double horizontalPad =
+        outerConstraints.maxWidth < 600 ? 12.0 : 18.0;
+    const double verticalPad = 8.0;
+    const double columnGap = 16.0;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPad,
+            vertical: verticalPad,
+          ),
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              // Board lip is 4.5px; leave crisp margin so board never overflows vertically.
+              final double maxBoardByHeight =
+                  (constraints.maxHeight - 8.0).clamp(150.0, 420.0);
+              final double maxBoardByWidth =
+                  (constraints.maxWidth * 0.48).clamp(150.0, 420.0);
+              final double boardSize =
+                  math.min(maxBoardByHeight, maxBoardByWidth);
+              final double rightWidth = math.max(
+                180.0,
+                constraints.maxWidth - boardSize - columnGap,
+              );
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Center(
+                    child: PuzzleBoard(
+                      controller: _controller,
+                      boardSize: boardSize,
+                      enableAmbientAnimations: widget.enableAmbientAnimations,
+                    ),
+                  ),
+                  const SizedBox(width: columnGap),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        DotsTopHud(
+                          controller: _controller,
+                          onOpenLevelPicker: _openLevelPicker,
+                          onToggleSound: _toggleSound,
+                          onToggleHaptics: _toggleHaptics,
+                          onOpenHowToPlay: _openHowToPlay,
+                        ),
+                        BoardStatusStrip(
+                          controller: _controller,
+                          boardWidth: rightWidth,
+                        ),
+                        SizedBox(
+                          height: 30,
+                          child: Center(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              switchInCurve: DotsMotion.calmOut,
+                              switchOutCurve: Curves.easeIn,
+                              child: _buildFeedbackSlot(
+                                showLevelOneHint: showLevelOneHint,
+                              ),
+                            ),
+                          ),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _buildActionDock(compact: true),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionDock({required bool compact}) {
+    final double gap = compact ? 14.0 : 18.0;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        TactileDockAction(
+          key: const ValueKey<String>('dock_hint_btn'),
+          icon: Icons.lightbulb_outline_rounded,
+          label: DotsCopy.hintLabel,
+          iconColor: _controller.activeHint != null
+              ? DotsColors.goldBadgeInk
+              : DotsColors.inkPrimary,
+          accentGlow: _controller.activeHint != null,
+          compact: compact,
+          onPressed: _controller.isCompleted
+              ? null
+              : () => _controller.requestHint(),
+        ),
+        SizedBox(width: gap),
+        TactileDockAction(
+          key: const ValueKey<String>('dock_undo_btn'),
+          icon: Icons.undo_rounded,
+          label: DotsCopy.undoLabel,
+          compact: compact,
+          onPressed: _controller.canUndo ? () => _controller.undo() : null,
+        ),
+        SizedBox(width: gap),
+        TactileDockAction(
+          key: const ValueKey<String>('dock_reset_btn'),
+          icon: Icons.refresh_rounded,
+          label: DotsCopy.resetLabel,
+          compact: compact,
+          onPressed: _controller.canReset ? () => _controller.reset() : null,
+        ),
+      ],
     );
   }
 
