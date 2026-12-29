@@ -124,5 +124,50 @@ Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, 
 - **`flutter test`**: **48/48 passed!**
 - **`flutter build web --no-tree-shake-icons`**: Verified clean compilation at `HEAD` (`92cd00e`).
 
+---
+
+## Phase 3: Store Release, Branding, iOS/Android Platform, CI/CD & Studio Splash Audit (`2ae7da6`, `35dea7f`, `e3d59ed`)
+
+Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, high reasoning) + independent Gradle/Flutter SDK/Web search verification at `HEAD = e3d59ed`.
+
+### Verified Clean / Sound
+- **Xcode Project (`ios/Runner.xcodeproj/project.pbxproj`)**: All 56 objects balanced & valid; `PrivacyInfo.xcprivacy` reference chain complete (`PBXFileReference`, `PBXBuildFile`, Runner group, `PBXResourcesBuildPhase`); `com.connectgames.dots` across all configs; zero `com.dotsgame` remnants.
+- **Apple Privacy Manifest (`ios/Runner/PrivacyInfo.xcprivacy`)**: Valid plist with `NSPrivacyTracking = false`, empty data/tracking arrays, `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`). Verified `shared_preferences_foundation`, `audioplayers_darwin`, and `path_provider_foundation` require no extra categories.
+- **iOS Icons & Launch Screen**: All 19 `AppIcon.appiconset` slots (15 PNGs) verified opaque `RGB` (zero alpha) at exact pixel dimensions; `LaunchScreen.storyboard` exact sRGB `#FCF6E6`, `LaunchImage` transparent 1×1.
+- **Offline Bundled Fonts (`assets/fonts/`, `lib/theme/dots_theme.dart`, `pubspec.yaml`)**: All 8 static `.ttf` weights (`Fredoka` 400–700, `Nunito` 400/600/700/800) verified with exact `OS/2.usWeightClass`, `Nunito` first in `Fredoka` fallback covering all Turkish glyphs (`Ğ/ğ/Ş/ş/İ/ı/Ö/ö/Ü/ü/Ç/ç`); `google_fonts` completely removed.
+- **Web DDC Guard & Branding Assets**: `web/index.html` DDC guard from `2ae7da6` intact and Node.js-tested; all Web icons and branding masters (`dots_app_icon_1024.png` 1024×1024 RGB, `connect_games_logo.png` 647×370 RGBA) match `build/web/assets/`.
+- **Codemagic YAML Schema**: Passed official Codemagic draft-7 JSON schema validation (0 schema errors) and bash syntax validation across all 9 script blocks.
+
+### Verified Actionable Findings
+
+#### CRITICAL / HIGH
+1. **P3-C1 — Android `compileSdk`/`targetSdk = 34` + legacy AGP 7.3.0 / Kotlin 1.7.10 (`@architect`, `android/app/build.gradle`, `android/settings.gradle`, `android/gradle/wrapper/gradle-wrapper.properties`)**
+   - `flutter.compileSdkVersion`/`targetSdkVersion` resolve to `34` on Flutter 3.24.0; Google Play requires **API 36** for new apps (effective Aug 31, 2026), `audioplayers_android 5.2.0` requests `compileSdk 35`, and `shared_preferences_android` pulls `androidx.datastore:1.1.3` (Java 11+ / modern Kotlin).
+2. **P3-H1 — Missing in-app Privacy Policy viewer (`@ui_craft`, `lib/widgets/how_to_play_sheet.dart`)**
+   - Apple Guideline 5.1.1 and Google Play User Data Policy require an accessible in-app privacy policy even for zero-data-collection apps.
+3. **P3-H2 — Android release builds silently fall back to debug signing (`@architect`, `android/app/build.gradle:42-58`)**
+   - Missing/incomplete `key.properties` silently selects `signingConfigs.debug` on release AAB/APK builds instead of failing explicitly.
+4. **P3-H3 — Codemagic CI & release guide traps (`@architect`, `codemagic.yaml`, `docs/STORE_RELEASE_GUIDE.md`, `docs/PRIVACY_POLICY.html`)**
+   - `flutter: 3.24.0` + `xcode: latest` mismatches modern Xcode/iOS SDK lifecycle requirements; `APP_STORE_APPLE_ID: 0000000000` parses as integer `0`; `|| echo 0` and `--tracks=internal` can reuse store build numbers; missing docs for Codemagic iOS Code Signing Identities, manual first Play Console upload, `linux_x2` billing, 13-inch iPad screenshots, and OS-managed backups in `PRIVACY_POLICY.html`.
+
+#### MEDIUM / LOW
+5. **P3-M1 — Orphaned 850 ms timer in `StudioSplashOverlay` reduced-motion mode (`@ui_craft`, `lib/widgets/studio_splash_overlay.dart:118-125`)**
+   - `_enterController.value = 1.0` synchronously invokes `_onEnterStatus(completed)` creating an 850 ms `_holdTimer`, which is overwritten without cancelling by the 450 ms timer.
+6. **P3-M2 — Splash/sheet background timer resume, `autoStartTimer: false` stuck paused, & pointer-down hydration race (`@ui_craft` + `@architect`, `game_screen.dart`, `puzzle_board.dart`, `game_controller.dart`)**
+   - `_onSplashCompleted()` and sheet dismissal don't check foreground lifecycle state; `pauseTimer()` in `initState()` leaves `_isTimerPaused = true` when `autoStartTimer == false` + `showStudioSplash == true`; delayed `_hydrateProgress()` can swap levels while holding checkpoint 1 or restart timer while backgrounded.
+7. **P3-M3 — Android adaptive icon foreground exceeds 66 dp safe circle (`@ui_craft`, `scripts/generate_branding.py`, `android/app/src/main/res/mipmap-*/ic_launcher_foreground.png`)**
+   - Measured opaque colored tile corners reach ~36.1 dp radius (>33 dp safe radius); also hardcodes machine-specific JPEG paths.
+8. **P3-L1 — Minor platform hygiene (`@architect`)**: remove unused `INTERNET` permission from `android/app/src/main/AndroidManifest.xml`, add `*.p8` to `.gitignore`, remove `en` from `CFBundleLocalizations` in `ios/Runner/Info.plist` until English UI exists, and forward `.amd` on `guardedDefine` in `web/index.html`.
+
+### Phase 3 Re-Verification (`1cf9027`, `e3aeb25`, `1dacc74` — PASSED)
+- Verified every commit line-by-line across Gradle/Android, iOS, Codemagic CI, docs, Web DDC guard, splash/lifecycle, and adaptive icons:
+  - **`1cf9027` & `e3aeb25` (`@architect`)**: Upgraded Android to `compileSdk = 36`, `targetSdk = 36`, Java 17, AGP `8.9.1`, Kotlin `2.1.10`, Gradle `8.11.1-all.zip`; enforced fail-closed release signing (explicit `-PallowDebugReleaseSigning=true` opt-in locally, never on CI); hardened `codemagic.yaml` (`flutter: stable`, `xcode: 26`, fail-fast Apple ID/keystore/build-number validation, multi-track Android query, `${PROJECT_BUILD_NUMBER:-1}` floor); updated `docs/PRIVACY_POLICY.html` (OS backup disclosure) & `docs/STORE_RELEASE_GUIDE.md` (iOS Code Signing Identities, manual first Play upload, `linux_x2` billing, 13-inch iPad screenshots, TestFlight internal groups); added `GameController.clearTimerPause()`; removed unused Android release `INTERNET` permission; added `*.p8` to `.gitignore`; trimmed `CFBundleLocalizations` to `['tr']`; upgraded `web/index.html` DDC guard with `Proxy` forwarding `.amd`.
+  - **`1dacc74` (`@ui_craft`)**: Added offline in-app `PrivacyPolicySheet` accessible from `HowToPlaySheet` (Apple 5.1.1 / Google Play User Data compliance); eliminated `StudioSplashOverlay` reduced-motion orphaned 850 ms timer; tracked `_isAppForeground` & `_wasTimerRunningBeforeBackground` and wired `clearTimerPause()` + `PuzzleBoard.onInteractionStart` so splash/sheet/hydration timer races are eliminated; made `scripts/generate_branding.py` portable (`--icon-src`/`--logo-src`) and padded Android adaptive foreground icons (`content_ratio = 0.66`) — independently verified all 5 densities `mdpi..xxxhdpi` have max colored radius **`31.36–31.82 dp` (`<= 33.00 dp` safe circle)**.
+- **`flutter analyze`**: **No issues found!**
+- **`flutter test`**: **52/52 passed!** (40 engine + 12 UI/splash/privacy tests)
+- **`flutter build web --no-tree-shake-icons`**: Built cleanly (`build/web`).
+
+
+
 
 
