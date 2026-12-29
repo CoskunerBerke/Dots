@@ -455,9 +455,13 @@ void main() {
 
       expect(find.text('SEVİYE 1'), findsOneWidget);
       expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
+      // Verify stacked landscape HUD gives SEVİYE 1 generous untruncated pill width
+      final Rect levelPillRect =
+          tester.getRect(find.byKey(const ValueKey<String>('hud_level_pill')));
+      expect(levelPillRect.width, greaterThanOrEqualTo(110.0));
       expect(tester.takeException(), isNull);
 
-      // Complete Level 1 and verify VictoryOverlay also fits without overflow
+      // Complete Level 1 and verify VictoryOverlay + both CTAs fit above the fold
       final List<GridCoord> sol = controller.level.canonicalSolution;
       for (var i = 1; i < sol.length; i++) {
         controller.tapCell(sol[i]);
@@ -466,6 +470,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 420));
 
       expect(find.byKey(const ValueKey<String>('victory_overlay_card')), findsOneWidget);
+      final Rect nextRect =
+          tester.getRect(find.byKey(const ValueKey<String>('victory_next_btn')));
+      final Rect replayRect =
+          tester.getRect(find.byKey(const ValueKey<String>('victory_replay_btn')));
+      expect(nextRect.bottom, lessThanOrEqualTo(viewport.height));
+      expect(replayRect.bottom, lessThanOrEqualTo(viewport.height));
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());

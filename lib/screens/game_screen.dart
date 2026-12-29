@@ -546,6 +546,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       children: <Widget>[
                         DotsTopHud(
                           controller: _controller,
+                          stacked: true,
                           onOpenLevelPicker: _openLevelPicker,
                           onToggleSound: _toggleSound,
                           onToggleHaptics: _toggleHaptics,

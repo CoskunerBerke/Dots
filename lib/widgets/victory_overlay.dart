@@ -54,6 +54,64 @@ class VictoryOverlay extends StatelessWidget {
         ? (isLastCampaignLevel ? DotsCopy.enterEndlessCta : DotsCopy.nextLevelCta)
         : DotsCopy.nextEndlessCta;
 
+    final Size viewport = MediaQuery.sizeOf(context);
+    final bool compact = viewport.height < 440;
+
+    final Widget primaryButton = TactileKeycapButton(
+      key: const ValueKey<String>('victory_next_btn'),
+      height: compact ? 44 : 52,
+      borderRadius: compact ? 15 : 18,
+      lipHeight: compact ? 3.5 : 4.5,
+      faceColor: DotsColors.primaryCtaFace,
+      lipColor: DotsColors.primaryCtaLip,
+      borderColor: null,
+      onPressed: onNextLevel,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Flexible(
+            child: Text(
+              primaryCta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: DotsTypography.body(
+                fontSize: compact ? 15 : 16.5,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Icon(
+            Icons.arrow_forward_rounded,
+            size: compact ? 18 : 20,
+            color: Colors.white,
+          ),
+        ],
+      ),
+    );
+
+    final Widget replayButton = TactileKeycapButton(
+      key: const ValueKey<String>('victory_replay_btn'),
+      height: compact ? 44 : 46,
+      borderRadius: compact ? 15 : 16,
+      lipHeight: 3.5,
+      faceColor: DotsColors.actionBtnFace,
+      lipColor: DotsColors.actionBtnLip,
+      borderColor: DotsColors.pillBorder,
+      onPressed: onReplay,
+      child: Text(
+        DotsCopy.replayCta,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: DotsTypography.body(
+          fontSize: compact ? 14 : 15,
+          fontWeight: FontWeight.w800,
+          color: DotsColors.inkPrimary,
+        ),
+      ),
+    );
+
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
       duration: const Duration(milliseconds: 380),
@@ -74,13 +132,21 @@ class VictoryOverlay extends StatelessWidget {
             ),
             // Sunlit floating celebration card
             Align(
-              alignment: Alignment.bottomCenter,
+              alignment: compact ? Alignment.center : Alignment.bottomCenter,
               child: SafeArea(
-                top: false,
+                top: compact,
+                bottom: true,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    compact ? 10 : 16,
+                    16,
+                    compact ? 10 : 18,
+                  ),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
+                    constraints: BoxConstraints(
+                      maxWidth: compact ? 460 : 420,
+                    ),
                     child: Transform.translate(
                       offset: Offset(0, (1.0 - value) * 44.0),
                       child: Opacity(
@@ -97,13 +163,13 @@ class VictoryOverlay extends StatelessWidget {
       },
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: viewport.height * (compact ? 0.92 : 0.85),
         ),
         child: Container(
           key: const ValueKey<String>('victory_overlay_card'),
           decoration: BoxDecoration(
             color: DotsColors.sheetSurface.withOpacity(0.97),
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(compact ? 24 : 28),
             border: Border.all(
               color: DotsColors.pillBorder,
               width: 1.6,
@@ -117,7 +183,9 @@ class VictoryOverlay extends StatelessWidget {
             ],
           ),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(18, 14, 18, 14)
+                : const EdgeInsets.fromLTRB(22, 22, 22, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -128,8 +196,8 @@ class VictoryOverlay extends StatelessWidget {
               children: <Widget>[
                 for (var i = 1; i <= 5; i++)
                   Container(
-                    width: i == 3 ? 12 : 8,
-                    height: i == 3 ? 12 : 8,
+                    width: i == 3 ? (compact ? 9 : 12) : (compact ? 6.5 : 8),
+                    height: i == 3 ? (compact ? 9 : 12) : (compact ? 6.5 : 8),
                     margin: const EdgeInsets.symmetric(horizontal: 3.5),
                     decoration: BoxDecoration(
                       color: DotsColors.checkpoint(i).face,
@@ -138,34 +206,34 @@ class VictoryOverlay extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: compact ? 7 : 12),
 
             Text(
               headline,
               textAlign: TextAlign.center,
               style: DotsTypography.display(
-                fontSize: 30,
+                fontSize: compact ? 24 : 30,
                 color: DotsColors.inkPrimary,
               ),
             ),
-            const SizedBox(height: 4),
+            SizedBox(height: compact ? 2 : 4),
             Text(
               subtitle,
               textAlign: TextAlign.center,
               style: DotsTypography.body(
-                fontSize: 13.5,
+                fontSize: compact ? 12.5 : 13.5,
                 color: DotsColors.inkSecondary,
               ),
             ),
 
             if (isNewRecord && isCampaign) ...<Widget>[
-              const SizedBox(height: 10),
+              SizedBox(height: compact ? 6 : 10),
               Center(
                 child: Container(
                   key: const ValueKey<String>('victory_new_record_badge'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4.5,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: compact ? 3 : 4.5,
                   ),
                   decoration: BoxDecoration(
                     color: DotsColors.goldBadgeBg,
@@ -199,19 +267,19 @@ class VictoryOverlay extends StatelessWidget {
             ],
 
             if (isCampaignFinale) ...<Widget>[
-              const SizedBox(height: 10),
+              SizedBox(height: compact ? 6 : 10),
               Text(
                 DotsCopy.campaignFinaleSubtext,
                 textAlign: TextAlign.center,
                 style: DotsTypography.body(
-                  fontSize: 13,
+                  fontSize: compact ? 12 : 13,
                   color: DotsColors.inkSecondary,
-                  height: 1.35,
+                  height: 1.3,
                 ),
               ),
             ],
 
-            const SizedBox(height: 18),
+            SizedBox(height: compact ? 10 : 18),
 
             // Clean tabular stats strip
             Row(
@@ -220,6 +288,7 @@ class VictoryOverlay extends StatelessWidget {
                   child: _VictoryStatTile(
                     label: DotsCopy.statTime,
                     value: DotsCopy.formatDuration(controller.elapsedSeconds),
+                    compact: compact,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -228,6 +297,7 @@ class VictoryOverlay extends StatelessWidget {
                     child: _VictoryStatTile(
                       label: DotsCopy.statBest,
                       value: DotsCopy.formatDuration(bestSeconds),
+                      compact: compact,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -236,69 +306,27 @@ class VictoryOverlay extends StatelessWidget {
                   child: _VictoryStatTile(
                     label: DotsCopy.statHints,
                     value: '${controller.hintsUsed}',
+                    compact: compact,
                   ),
                 ),
               ],
             ),
 
-            const SizedBox(height: 20),
+            SizedBox(height: compact ? 12 : 20),
 
-            // Tactile primary CTA
-            TactileKeycapButton(
-              key: const ValueKey<String>('victory_next_btn'),
-              height: 52,
-              borderRadius: 18,
-              lipHeight: 4.5,
-              faceColor: DotsColors.primaryCtaFace,
-              lipColor: DotsColors.primaryCtaLip,
-              borderColor: null,
-              onPressed: onNextLevel,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+            if (compact)
+              Row(
                 children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      primaryCta,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DotsTypography.body(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Icon(
-                    Icons.arrow_forward_rounded,
-                    size: 20,
-                    color: Colors.white,
-                  ),
+                  Expanded(flex: 2, child: replayButton),
+                  const SizedBox(width: 10),
+                  Expanded(flex: 3, child: primaryButton),
                 ],
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            // Secondary Replay CTA
-            TactileKeycapButton(
-              key: const ValueKey<String>('victory_replay_btn'),
-              height: 46,
-              borderRadius: 16,
-              lipHeight: 3.5,
-              faceColor: DotsColors.actionBtnFace,
-              lipColor: DotsColors.actionBtnLip,
-              borderColor: DotsColors.pillBorder,
-              onPressed: onReplay,
-              child: Text(
-                DotsCopy.replayCta,
-                style: DotsTypography.body(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: DotsColors.inkPrimary,
-                ),
-              ),
-            ),
+              )
+            else ...<Widget>[
+              primaryButton,
+              const SizedBox(height: 10),
+              replayButton,
+            ],
           ],
             ),
           ),
@@ -312,18 +340,23 @@ class _VictoryStatTile extends StatelessWidget {
   const _VictoryStatTile({
     required this.label,
     required this.value,
+    this.compact = false,
   });
 
   final String label;
   final String value;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+      padding: EdgeInsets.symmetric(
+        vertical: compact ? 7 : 11,
+        horizontal: 8,
+      ),
       decoration: BoxDecoration(
         color: DotsColors.pillSurface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(compact ? 13 : 16),
         border: Border.all(
           color: DotsColors.pillBorder,
           width: 1.2,
@@ -335,16 +368,16 @@ class _VictoryStatTile extends StatelessWidget {
           Text(
             label,
             style: DotsTypography.body(
-              fontSize: 11.5,
+              fontSize: compact ? 11 : 11.5,
               fontWeight: FontWeight.w700,
               color: DotsColors.inkMuted,
             ),
           ),
-          const SizedBox(height: 3),
+          SizedBox(height: compact ? 1 : 3),
           Text(
             value,
             style: DotsTypography.tabular(
-              fontSize: 17,
+              fontSize: compact ? 15 : 17,
               fontWeight: FontWeight.w800,
               color: DotsColors.inkPrimary,
             ),

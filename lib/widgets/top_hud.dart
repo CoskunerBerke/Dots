@@ -15,6 +15,7 @@ class DotsTopHud extends StatelessWidget {
     required this.onToggleSound,
     required this.onToggleHaptics,
     required this.onOpenHowToPlay,
+    this.stacked = false,
   });
 
   final GameController controller;
@@ -22,6 +23,7 @@ class DotsTopHud extends StatelessWidget {
   final VoidCallback onToggleSound;
   final VoidCallback onToggleHaptics;
   final VoidCallback onOpenHowToPlay;
+  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
@@ -29,106 +31,127 @@ class DotsTopHud extends StatelessWidget {
         ? DotsCopy.campaignHeader(controller.level.levelNumber)
         : DotsCopy.endlessHeader(controller.endlessIndex);
 
+    final Widget levelPill = Semantics(
+      button: true,
+      label: '$titleText — ${DotsCopy.levelsTitle}',
+      child: GestureDetector(
+        key: const ValueKey<String>('hud_level_pill'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onOpenLevelPicker,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 7,
+          ),
+          decoration: BoxDecoration(
+            color: DotsColors.pillSurface.withOpacity(0.82),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: DotsColors.pillBorder.withOpacity(0.9),
+              width: 1.2,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  titleText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DotsTypography.levelHeader(
+                    fontSize: 14,
+                    color: DotsColors.inkPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 18,
+                color: DotsColors.inkSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final Widget levelsBtn = _QuietIconPill(
+      key: const ValueKey<String>('hud_levels_btn'),
+      icon: Icons.grid_view_rounded,
+      tooltip: DotsCopy.levelsTitle,
+      onTap: onOpenLevelPicker,
+    );
+    final Widget helpBtn = _QuietIconPill(
+      key: const ValueKey<String>('hud_help_btn'),
+      icon: Icons.help_outline_rounded,
+      tooltip: DotsCopy.howToPlayTitle,
+      onTap: onOpenHowToPlay,
+    );
+    final Widget soundBtn = _QuietIconPill(
+      key: const ValueKey<String>('hud_sound_btn'),
+      icon: controller.soundEnabled
+          ? Icons.volume_up_rounded
+          : Icons.volume_off_rounded,
+      tooltip: controller.soundEnabled
+          ? DotsCopy.soundOnTooltip
+          : DotsCopy.soundOffTooltip,
+      active: controller.soundEnabled,
+      onTap: onToggleSound,
+    );
+    final Widget hapticsBtn = _QuietIconPill(
+      key: const ValueKey<String>('hud_haptics_btn'),
+      icon: controller.hapticsEnabled
+          ? Icons.vibration_rounded
+          : Icons.phonelink_erase_rounded,
+      tooltip: controller.hapticsEnabled
+          ? DotsCopy.hapticsOnTooltip
+          : DotsCopy.hapticsOffTooltip,
+      active: controller.hapticsEnabled,
+      onTap: onToggleHaptics,
+    );
+
+    // Compact landscape right-column layout: full-width untruncated level pill
+    // cleanly stacked above the 4 tactile icon pills.
+    if (stacked) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Center(child: levelPill),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              levelsBtn,
+              const SizedBox(width: 4),
+              helpBtn,
+              const SizedBox(width: 4),
+              soundBtn,
+              const SizedBox(width: 4),
+              hapticsBtn,
+            ],
+          ),
+        ],
+      );
+    }
+
     return Row(
       children: <Widget>[
         // Symmetric 2-icon left cluster so SEVİYE N sits mathematically centered
         Row(
           mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _QuietIconPill(
-              key: const ValueKey<String>('hud_levels_btn'),
-              icon: Icons.grid_view_rounded,
-              tooltip: DotsCopy.levelsTitle,
-              onTap: onOpenLevelPicker,
-            ),
-            _QuietIconPill(
-              key: const ValueKey<String>('hud_help_btn'),
-              icon: Icons.help_outline_rounded,
-              tooltip: DotsCopy.howToPlayTitle,
-              onTap: onOpenHowToPlay,
-            ),
-          ],
+          children: <Widget>[levelsBtn, helpBtn],
         ),
         const SizedBox(width: 4),
-        Expanded(
-          child: Center(
-            child: Semantics(
-              button: true,
-              label: '$titleText — ${DotsCopy.levelsTitle}',
-              child: GestureDetector(
-                key: const ValueKey<String>('hud_level_pill'),
-                behavior: HitTestBehavior.opaque,
-                onTap: onOpenLevelPicker,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  constraints: const BoxConstraints(minHeight: 40),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: DotsColors.pillSurface.withOpacity(0.82),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: DotsColors.pillBorder.withOpacity(0.9),
-                      width: 1.2,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          titleText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DotsTypography.levelHeader(
-                            fontSize: 14,
-                            color: DotsColors.inkPrimary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 18,
-                        color: DotsColors.inkSecondary,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        Expanded(child: Center(child: levelPill)),
         const SizedBox(width: 4),
         // Symmetric 2-icon right cluster
         Row(
           mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _QuietIconPill(
-              key: const ValueKey<String>('hud_sound_btn'),
-              icon: controller.soundEnabled
-                  ? Icons.volume_up_rounded
-                  : Icons.volume_off_rounded,
-              tooltip: controller.soundEnabled
-                  ? DotsCopy.soundOnTooltip
-                  : DotsCopy.soundOffTooltip,
-              active: controller.soundEnabled,
-              onTap: onToggleSound,
-            ),
-            _QuietIconPill(
-              key: const ValueKey<String>('hud_haptics_btn'),
-              icon: controller.hapticsEnabled
-                  ? Icons.vibration_rounded
-                  : Icons.phonelink_erase_rounded,
-              tooltip: controller.hapticsEnabled
-                  ? DotsCopy.hapticsOnTooltip
-                  : DotsCopy.hapticsOffTooltip,
-              active: controller.hapticsEnabled,
-              onTap: onToggleHaptics,
-            ),
-          ],
+          children: <Widget>[soundBtn, hapticsBtn],
         ),
       ],
     );
