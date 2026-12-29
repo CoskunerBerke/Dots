@@ -93,9 +93,9 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        submit_to_testflight: true
-        beta_groups:
-          - Internal Testers
+        # Internal Testing groups in App Store Connect receive every uploaded
+        # build automatically without External Beta App Review.
+        submit_to_testflight: false
         submit_to_app_store: false
 
   android-release:
