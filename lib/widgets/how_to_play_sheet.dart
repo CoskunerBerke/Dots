@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/dots_theme.dart';
 import '../theme/dots_tokens.dart';
+import 'privacy_policy_sheet.dart';
 import 'tactile_button.dart';
 
 /// Concise visual-first "Nasıl Oynanır" sheet inspired by the reference
@@ -101,7 +102,42 @@ class HowToPlaySheet extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
+            Center(
+              child: TextButton(
+                key: const ValueKey<String>('how_to_play_privacy_btn'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(44, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: DotsColors.sheetSurface,
+                    barrierColor: DotsColors.modalScrim,
+                    builder: (BuildContext sheetContext) =>
+                        const PrivacyPolicySheet(),
+                  );
+                },
+                child: Text(
+                  DotsCopy.privacyPolicyTitle,
+                  style: DotsTypography.body(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: DotsColors.inkSecondary,
+                  ).copyWith(
+                    decoration: TextDecoration.underline,
+                    decorationColor: DotsColors.inkMuted,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
             Text(
               DotsCopy.studioSignature,
               textAlign: TextAlign.center,

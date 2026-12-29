@@ -638,4 +638,181 @@ void main() {
     skipCtrl.dispose();
     await skipSound.dispose();
   });
+
+  testWidgets('In-app PrivacyPolicySheet opens from HowToPlaySheet and closes cleanly on rapid taps', (
+    WidgetTester tester,
+  ) async {
+    const Size size = Size(393, 852);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(
+        controller: controller,
+        soundEngine: sound,
+        surfaceSize: size,
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey<String>('hud_help_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final Finder privacyBtn =
+        find.byKey(const ValueKey<String>('how_to_play_privacy_btn'));
+    expect(privacyBtn, findsOneWidget);
+    await tester.ensureVisible(privacyBtn);
+    await tester.tap(privacyBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(
+      find.byKey(const ValueKey<String>('privacy_policy_title')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('support@connectgames.studio'), findsOneWidget);
+
+    // Rapid double-tap on Privacy close returns cleanly to HowToPlaySheet without popping GameScreen
+    final Finder closePrivacyBtn =
+        find.byKey(const ValueKey<String>('privacy_policy_close_btn'));
+    await tester.ensureVisible(closePrivacyBtn);
+    await tester.tap(closePrivacyBtn);
+    await tester.tap(closePrivacyBtn, warnIfMissed: false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(
+      find.byKey(const ValueKey<String>('privacy_policy_title')),
+      findsNothing,
+    );
+    expect(find.text(DotsCopy.howToPlayTitle), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('how_to_play_close_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('SEVİYE 1'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+  });
+
+  testWidgets('Reduced-motion splash early disposal leaks zero timers; background splash & autoStartTimer:false behave safely', (
+    WidgetTester tester,
+  ) async {
+    const Size size = Size(393, 852);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 1. Reduced-motion early disposal (must leave ZERO orphaned 850ms timers)
+    final GameController rmCtrl = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine rmSound = SoundEngine(enableAudio: false);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: size, disableAnimations: true),
+        child: DotsApp(
+          controller: rmCtrl,
+          soundEngine: rmSound,
+          enableAmbientAnimations: false,
+          showStudioSplash: true,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(const SizedBox.shrink());
+    rmCtrl.dispose();
+    await rmSound.dispose();
+
+    // 2. App backgrounded while splash hold timer is pending -> splash completes
+    //    in background and MUST NOT start timer until app returns to foreground!
+    final GameController bgCtrl = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: true,
+    );
+    final SoundEngine bgSound = SoundEngine(enableAudio: false);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: size, disableAnimations: true),
+        child: DotsApp(
+          controller: bgCtrl,
+          soundEngine: bgSound,
+          enableAmbientAnimations: false,
+          showStudioSplash: true,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+
+    // Hold timer (450ms) fires _onSplashCompleted while app is inactive (frames still paint)
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsNothing,
+    );
+    expect(bgCtrl.isTimerRunning, isFalse);
+
+    // Returning to foreground resumes timer cleanly
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(bgCtrl.isTimerRunning, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    bgCtrl.dispose();
+    await bgSound.dispose();
+
+    // 3. autoStartTimer: false + showStudioSplash: true -> stays 00:00 after splash
+    //    and starts ticking immediately on first player tap (clearTimerPause).
+    final GameController lazyCtrl = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: false,
+    );
+    final SoundEngine lazySound = SoundEngine(enableAudio: false);
+    await tester.pumpWidget(
+      buildTestableApp(
+        controller: lazyCtrl,
+        soundEngine: lazySound,
+        surfaceSize: size,
+        showStudioSplash: true,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<String>('studio_splash_overlay')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsNothing,
+    );
+    expect(lazyCtrl.isTimerRunning, isFalse);
+
+    // First tap on adjacent cell (0,1) starts timer cleanly!
+    await tester.tapAt(
+      cellCenterGlobal(tester, lazyCtrl.level, const GridCoord(0, 1)),
+    );
+    await tester.pump();
+    expect(lazyCtrl.path.length, 2);
+    expect(lazyCtrl.isTimerRunning, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    lazyCtrl.dispose();
+    await lazySound.dispose();
+  });
 }

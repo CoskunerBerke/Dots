@@ -66,6 +66,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   int? _previousBestTime;
   bool _isSheetOpen = false;
   bool _wasTimerRunningBeforeSheet = false;
+  bool _isAppForeground = true;
+  bool _wasTimerRunningBeforeBackground = false;
   bool _userInteractedOrSelectedLevel = false;
   bool _handlingVictoryAction = false;
   late bool _showingSplash;
@@ -140,13 +142,24 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
+        _isAppForeground = true;
         if (!_showingSplash && !_isSheetOpen && !_controller.isCompleted) {
-          _controller.resumeTimer();
+          if (_wasTimerRunningBeforeBackground) {
+            _controller.resumeTimer();
+          } else {
+            _controller.clearTimerPause();
+          }
         }
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
+        if (_isAppForeground) {
+          _isAppForeground = false;
+          _wasTimerRunningBeforeBackground = _controller.isTimerRunning ||
+              (_showingSplash && _shouldStartTimerAfterSplash) ||
+              (_isSheetOpen && _wasTimerRunningBeforeSheet);
+        }
         _controller.pauseTimer();
     }
   }
@@ -158,10 +171,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     setState(() {
       _showingSplash = false;
     });
-    if (_shouldStartTimerAfterSplash &&
-        !_isSheetOpen &&
-        !_controller.isCompleted) {
+    if (!_isAppForeground || _isSheetOpen || _controller.isCompleted) {
+      return;
+    }
+    if (_shouldStartTimerAfterSplash) {
       _controller.resumeTimer();
+    } else {
+      // Clear pause gate without starting clock so first player gesture starts it.
+      _controller.clearTimerPause();
     }
   }
 
@@ -186,7 +203,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           (highest - 1).clamp(0, _controller.campaignLevelCount - 1);
       if (targetIndex != _controller.campaignIndex) {
         _controller.loadCampaignLevel(targetIndex);
-        if (_showingSplash) {
+        if (_showingSplash || !_isAppForeground || _isSheetOpen) {
           _controller.pauseTimer();
         }
       }
@@ -354,10 +371,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
     _isSheetOpen = false;
     if (mounted &&
+        _isAppForeground &&
+        !_showingSplash &&
         !_controller.isCompleted &&
-        !selectedNewLevel &&
-        _wasTimerRunningBeforeSheet) {
-      _controller.resumeTimer();
+        !selectedNewLevel) {
+      if (_wasTimerRunningBeforeSheet) {
+        _controller.resumeTimer();
+      } else {
+        _controller.clearTimerPause();
+      }
     }
   }
 
@@ -376,8 +398,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     );
 
     _isSheetOpen = false;
-    if (mounted && !_controller.isCompleted && _wasTimerRunningBeforeSheet) {
-      _controller.resumeTimer();
+    if (mounted &&
+        _isAppForeground &&
+        !_showingSplash &&
+        !_controller.isCompleted) {
+      if (_wasTimerRunningBeforeSheet) {
+        _controller.resumeTimer();
+      } else {
+        _controller.clearTimerPause();
+      }
     }
   }
 
@@ -508,6 +537,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                     controller: _controller,
                     boardSize: boardSize,
                     enableAmbientAnimations: widget.enableAmbientAnimations,
+                    onInteractionStart: () {
+                      _userInteractedOrSelectedLevel = true;
+                    },
                   ),
                   const SizedBox(height: 14),
 
@@ -579,6 +611,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       controller: _controller,
                       boardSize: boardSize,
                       enableAmbientAnimations: widget.enableAmbientAnimations,
+                      onInteractionStart: () {
+                        _userInteractedOrSelectedLevel = true;
+                      },
                     ),
                   ),
                   const SizedBox(width: columnGap),

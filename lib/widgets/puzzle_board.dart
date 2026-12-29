@@ -23,11 +23,13 @@ class PuzzleBoard extends StatefulWidget {
     required this.controller,
     required this.boardSize,
     this.enableAmbientAnimations = true,
+    this.onInteractionStart,
   });
 
   final GameController controller;
   final double boardSize;
   final bool enableAmbientAnimations;
+  final VoidCallback? onInteractionStart;
 
   @override
   State<PuzzleBoard> createState() => _PuzzleBoardState();
@@ -606,6 +608,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     if (_activePointerId != null || widget.controller.isCompleted) {
       return;
     }
+    widget.onInteractionStart?.call();
     _activePointerId = event.pointer;
     _lastPointerLocal = event.localPosition;
     _liveDragLocal = event.localPosition;

@@ -44,6 +44,7 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
 
   Timer? _holdTimer;
   bool _started = false;
+  bool _isReducedMotion = false;
   bool _exiting = false;
   bool _completed = false;
 
@@ -108,9 +109,10 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
   }
 
   void _startChoreography() {
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
-    if (reducedMotion) {
+    _isReducedMotion = MediaQuery.disableAnimationsOf(context);
+    if (_isReducedMotion) {
       _enterController.value = 1.0;
+      _holdTimer?.cancel();
       _holdTimer = Timer(const Duration(milliseconds: 450), _completeOnce);
       return;
     }
@@ -118,7 +120,10 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
   }
 
   void _onEnterStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && !_exiting && !_completed) {
+    if (status == AnimationStatus.completed &&
+        !_isReducedMotion &&
+        !_exiting &&
+        !_completed) {
       _holdTimer?.cancel();
       _holdTimer = Timer(widget.holdDuration, _beginExit);
     }
@@ -137,7 +142,8 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
     _exiting = true;
     _holdTimer?.cancel();
 
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final bool reducedMotion =
+        _isReducedMotion || MediaQuery.disableAnimationsOf(context);
     if (reducedMotion) {
       _completeOnce();
       return;
@@ -162,8 +168,23 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
     }
     _holdTimer?.cancel();
     if (!_exiting) {
+      // Set `_exiting = true` via `_beginExit` / guard before snapping enter
+      // controller so `_onEnterStatus` can never schedule an orphaned timer.
+      _exiting = true;
       _enterController.value = 1.0;
-      _beginExit(customDuration: const Duration(milliseconds: 160));
+      final bool reducedMotion =
+          _isReducedMotion || MediaQuery.disableAnimationsOf(context);
+      if (reducedMotion) {
+        _completeOnce();
+        return;
+      }
+      unawaited(
+        _exitController.animateTo(
+          1.0,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+        ),
+      );
     } else {
       _completeOnce();
     }

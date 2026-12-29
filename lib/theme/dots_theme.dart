@@ -136,6 +136,8 @@ abstract final class DotsCopy {
   static const String endlessTitle = 'Sonsuz Mod';
   static const String howToPlayTitle = 'Nasıl Oynanır';
   static const String understoodCta = 'Anladım';
+  static const String privacyPolicyTitle = 'Gizlilik Politikası';
+  static const String closeCta = 'Kapat';
 
   static const String statTime = 'Süre';
   static const String statBest = 'En İyi';
