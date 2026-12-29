@@ -21,7 +21,7 @@ void main() {
   runApp(const DotsApp());
 }
 
-/// Root Flutter application for Dots by Connect Games — opens with a brief,
+/// Root Flutter application for Nokto by Connect Games — opens with a brief,
 /// sunlit animated Connect Games studio splash straight onto the playable board.
 class DotsApp extends StatelessWidget {
   const DotsApp({

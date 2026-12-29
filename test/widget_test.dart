@@ -74,6 +74,7 @@ void main() {
       );
       await tester.pump();
 
+      expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).title, 'Nokto');
       expect(find.text('SEVİYE 1'), findsOneWidget);
       expect(find.text('00:00'), findsOneWidget);
       expect(find.text('1/9'), findsOneWidget);
@@ -305,6 +306,7 @@ void main() {
     expect(find.text(DotsCopy.howToPlayTitle), findsOneWidget);
     expect(find.text('Sayıları sırayla birleştir'), findsOneWidget);
     expect(find.text('Tüm kareleri doldur'), findsOneWidget);
+    expect(find.text('Nokto · Connect Games'), findsOneWidget);
     expect(find.text(DotsCopy.studioSignature), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey<String>('how_to_play_close_btn')));
@@ -452,6 +454,7 @@ void main() {
       );
       await tester.pump();
 
+      expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).title, 'Nokto');
       expect(find.text('SEVİYE 1'), findsOneWidget);
       expect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')), findsOneWidget);
       // Verify stacked landscape HUD gives SEVİYE 1 generous untruncated pill width
@@ -678,6 +681,7 @@ void main() {
       find.byKey(const ValueKey<String>('privacy_policy_title')),
       findsOneWidget,
     );
+    expect(find.textContaining('Nokto, hiçbir kişisel verinizi'), findsOneWidget);
     expect(find.textContaining('support@connectgames.studio'), findsOneWidget);
 
     // Rapid double-tap on Privacy close returns cleanly to HowToPlaySheet without popping GameScreen

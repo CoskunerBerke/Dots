@@ -4,7 +4,7 @@ import '../theme/dots_theme.dart';
 import '../theme/dots_tokens.dart';
 import 'tactile_button.dart';
 
-/// Offline sunlit-parchment in-app Privacy Policy sheet for Connect Games — Dots
+/// Offline sunlit-parchment in-app Privacy Policy sheet for Connect Games — Nokto
 /// satisfying Apple Guideline 5.1.1 and Google Play User Data Policy.
 class PrivacyPolicySheet extends StatefulWidget {
   const PrivacyPolicySheet({super.key});
@@ -85,7 +85,7 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
                       icon: Icons.verified_user_outlined,
                       title: 'Kişisel Veri Toplanmaz',
                       body:
-                          'Dots, hiçbir kişisel verinizi (ad, e-posta, konum, cihaz kimliği veya kullanım analitiği) toplamaz, işlemez ve harici sunuculara göndermez.',
+                          'Nokto, hiçbir kişisel verinizi (ad, e-posta, konum, cihaz kimliği veya kullanım analitiği) toplamaz, işlemez ve harici sunuculara göndermez.',
                     ),
                     const SizedBox(height: 10),
                     const _PrivacySectionCard(

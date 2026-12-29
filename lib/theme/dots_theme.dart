@@ -119,9 +119,9 @@ abstract final class DotsTypography {
 
 /// Calm, natural Turkish micro-copy table from `docs/DESIGN_RESEARCH.md`.
 abstract final class DotsCopy {
-  static const String appTitle = 'Dots';
+  static const String appTitle = 'Nokto';
   static const String studioName = 'Connect Games';
-  static const String studioSignature = 'Dots · Connect Games';
+  static const String studioSignature = 'Nokto · Connect Games';
   static const String levelOnePrompt =
       "1'den başla, tüm kareleri sırayla doldur";
   static const String fillAllCells = 'Tüm kareleri doldur!';
