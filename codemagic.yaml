@@ -35,9 +35,9 @@ workflows:
         XCODE_SCHEME: "Runner"
         APP_STORE_APPLE_ID: "REPLACE_WITH_APPLE_ID"
       flutter: stable
-      # Pinned to a tested modern Xcode; review Apple's UIScene lifecycle
-      # requirements before moving to Xcode 27+.
-      xcode: 16.4
+      # Pinned to Xcode 26 (meets Apple App Store iOS 26 SDK minimum while
+      # avoiding Xcode 27+ UIScene lifecycle migration surprises).
+      xcode: 26
       cocoapods: default
     scripts:
       - name: Validate App Store Apple ID configuration

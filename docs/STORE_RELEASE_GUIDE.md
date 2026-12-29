@@ -10,7 +10,7 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 - **Apple Gizlilik Manifestosu:** `ios/Runner/PrivacyInfo.xcprivacy` (`NSPrivacyAccessedAPICategoryUserDefaults` / `CA92.1` Xcode projesine kayıtlı)
 - **İhracat Şifreleme Beyanı:** `ios/Runner/Info.plist` içinde `ITSAppUsesNonExemptEncryption = false` tanımlı
 - **Çevrimdışı Paketli Fontlar & Sıfır İnternet İzni:** `assets/fonts/` içinde OFL lisanslı **Fredoka** ve **Nunito** statik `.ttf` dosyaları; Android release manifestinde gereksiz `INTERNET` izni yok
-- **Bulut CI/CD:** `codemagic.yaml` içinde `ios-release` (Mac mini M2 → TestFlight/App Store, Flutter `stable`, Xcode `16.4`) ve `android-release` (`.aab` & `.apk` → Google Play) hazır
+- **Bulut CI/CD:** `codemagic.yaml` içinde `ios-release` (Mac mini M2 → TestFlight/App Store, Flutter `stable`, Xcode `26`) ve `android-release` (`.aab` & `.apk` → Google Play) hazır
 - **Gizlilik Politikası:** `docs/PRIVACY_POLICY.html` (Türkçe + İngilizce, GitHub Pages'e doğrudan yüklenmeye hazır) + uygulama içi `Nasıl Oynanır → Gizlilik Politikası` ekranı
 
 ---
@@ -69,7 +69,7 @@ Apple ve Google mağaza formları herkese açık bir HTTPS Gizlilik Politikası 
 2. **iOS Kurulumu (`ios-release`):**
    - **Teams → Integrations → App Store Connect** bölümüne `codemagic_app_store_connect` adıyla API Key (`.p8`, Key ID, Issuer ID) bilgilerinizi ekleyin.
    - **Teams → Code signing identities** bölümünde iOS **Automatic code signing** için App Store Connect bağlantısını doğrulayın (veya kendi Apple Distribution sertifikanızı + `com.connectgames.dots` App Store Provisioning Profile dosyanızı ekleyin — yalnızca API anahtarı eklemek yetmez, imzalama kimliğinin aktif olması gerekir).
-   - `codemagic.yaml` içinde `xcode: 16.4` sabitlenmiştir (ileride Xcode 27+ sürümüne geçerken Apple'ın `UIScene` yaşam döngüsü göçünü kontrol edin).
+   - `codemagic.yaml` içinde `xcode: 26` sabitlenmiştir (Apple iOS 26 SDK asgari şartını karşılar; ileride Xcode 27+ sürümüne geçerken Apple'ın `UIScene` yaşam döngüsü göçünü kontrol edin).
 3. **Android Kurulumu (`android-release`):**
    - **Teams → Code signing identities → Android keystores** bölümüne `upload-keystore.jks` dosyanızı `connectgames_dots_keystore` referans adıyla yükleyin.
    - **Environment variables** altında `google_play_credentials` grubunu oluşturup Play Console Service Account JSON içeriğini `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` değişkenine ekleyin.
