@@ -14,6 +14,7 @@ import '../widgets/ambient_sky_background.dart';
 import '../widgets/how_to_play_sheet.dart';
 import '../widgets/level_picker_sheet.dart';
 import '../widgets/puzzle_board.dart';
+import '../widgets/studio_splash_overlay.dart';
 import '../widgets/tactile_button.dart';
 import '../widgets/top_hud.dart';
 import '../widgets/victory_overlay.dart';
@@ -33,6 +34,7 @@ class GameScreen extends StatefulWidget {
     this.initialCampaignIndex,
     this.autoStartTimer = true,
     this.enableAmbientAnimations = true,
+    this.showStudioSplash = false,
   });
 
   final GameController? controller;
@@ -41,6 +43,7 @@ class GameScreen extends StatefulWidget {
   final int? initialCampaignIndex;
   final bool autoStartTimer;
   final bool enableAmbientAnimations;
+  final bool showStudioSplash;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -65,15 +68,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   bool _wasTimerRunningBeforeSheet = false;
   bool _userInteractedOrSelectedLevel = false;
   bool _handlingVictoryAction = false;
+  late bool _showingSplash;
+  bool _shouldStartTimerAfterSplash = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _showingSplash = widget.showStudioSplash;
 
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
+      _shouldStartTimerAfterSplash = _controller.isTimerRunning;
     } else {
       _controller = GameController(
         storage: widget.storage ?? SharedPreferencesStorageService(),
@@ -81,6 +88,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         autoStartTimer: widget.autoStartTimer,
       );
       _ownsController = true;
+      _shouldStartTimerAfterSplash = widget.autoStartTimer;
+    }
+
+    // Keep the timer paused at 00:00 while the Connect Games studio splash is
+    // showing so the player never lands on Level 1 with elapsed time already ticking.
+    if (_showingSplash) {
+      _controller.pauseTimer();
     }
 
     if (widget.soundEngine != null) {
@@ -126,7 +140,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
-        if (!_isSheetOpen && !_controller.isCompleted) {
+        if (!_showingSplash && !_isSheetOpen && !_controller.isCompleted) {
           _controller.resumeTimer();
         }
       case AppLifecycleState.inactive:
@@ -134,6 +148,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
         _controller.pauseTimer();
+    }
+  }
+
+  void _onSplashCompleted() {
+    if (!mounted || !_showingSplash) {
+      return;
+    }
+    setState(() {
+      _showingSplash = false;
+    });
+    if (_shouldStartTimerAfterSplash &&
+        !_isSheetOpen &&
+        !_controller.isCompleted) {
+      _controller.resumeTimer();
     }
   }
 
@@ -158,6 +186,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           (highest - 1).clamp(0, _controller.campaignLevelCount - 1);
       if (targetIndex != _controller.campaignIndex) {
         _controller.loadCampaignLevel(targetIndex);
+        if (_showingSplash) {
+          _controller.pauseTimer();
+        }
       }
     }
 
@@ -387,27 +418,32 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           fit: StackFit.expand,
           children: <Widget>[
             ExcludeSemantics(
-              excluding: _showVictoryOverlay && _controller.isCompleted,
-              child: SafeArea(
-                child: LayoutBuilder(
-                  builder: (
-                    BuildContext context,
-                    BoxConstraints outerConstraints,
-                  ) {
-                    final bool isCompactLandscape =
-                        outerConstraints.maxHeight < 470 &&
-                        outerConstraints.maxWidth > outerConstraints.maxHeight;
+              excluding: _showingSplash ||
+                  (_showVictoryOverlay && _controller.isCompleted),
+              child: IgnorePointer(
+                ignoring: _showingSplash,
+                child: SafeArea(
+                  child: LayoutBuilder(
+                    builder: (
+                      BuildContext context,
+                      BoxConstraints outerConstraints,
+                    ) {
+                      final bool isCompactLandscape =
+                          outerConstraints.maxHeight < 470 &&
+                          outerConstraints.maxWidth >
+                              outerConstraints.maxHeight;
 
-                    if (isCompactLandscape) {
-                      return _buildLandscapeLayout(
-                        outerConstraints,
+                      if (isCompactLandscape) {
+                        return _buildLandscapeLayout(
+                          outerConstraints,
+                          showLevelOneHint: showLevelOneHint,
+                        );
+                      }
+                      return _buildPortraitLayout(
                         showLevelOneHint: showLevelOneHint,
                       );
-                    }
-                    return _buildPortraitLayout(
-                      showLevelOneHint: showLevelOneHint,
-                    );
-                  },
+                    },
+                  ),
                 ),
               ),
             ),
@@ -419,6 +455,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 isNewRecord: _isNewRecord,
                 onNextLevel: _handleNextLevel,
                 onReplay: _handleReplay,
+              ),
+
+            // Dream Games-style Connect Games studio splash overlay
+            if (_showingSplash)
+              StudioSplashOverlay(
+                onCompleted: _onSplashCompleted,
               ),
           ],
         ),

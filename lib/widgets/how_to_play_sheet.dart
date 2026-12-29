@@ -101,6 +101,17 @@ class HowToPlaySheet extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(height: 16),
+            Text(
+              DotsCopy.studioSignature,
+              textAlign: TextAlign.center,
+              style: DotsTypography.body(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: DotsColors.inkMuted,
+                letterSpacing: 0.4,
+              ),
+            ),
           ],
         ),
       ),

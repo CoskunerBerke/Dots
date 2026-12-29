@@ -1,12 +1,25 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'dots_tokens.dart';
 
-/// Typography helpers using modern `GoogleFonts.fredoka` (with full Turkish
-/// Latin-Extended diacritics) and `GoogleFonts.nunito` with tabular numerals.
+/// Typography helpers using 100% offline bundled `Fredoka` and `Nunito` fonts
+/// registered in `pubspec.yaml`.
+///
+/// Upstream `Fredoka` omits Turkish `Ğ, ğ, Ş, ş, İ`, so `'Nunito'` is placed
+/// first in [fredokaFallback] to guarantee crisp matching rounded Turkish
+/// diacritics completely offline in airplane mode.
 abstract final class DotsTypography {
-  static const List<String> fallbackStack = <String>[
+  static const String displayFamily = 'Fredoka';
+  static const String bodyFamily = 'Nunito';
+
+  static const List<String> fredokaFallback = <String>[
+    bodyFamily,
+    'SF Pro Rounded',
+    'Roboto',
+    'sans-serif',
+  ];
+
+  static const List<String> nunitoFallback = <String>[
     'SF Pro Rounded',
     'Roboto',
     'sans-serif',
@@ -20,21 +33,25 @@ abstract final class DotsTypography {
     double? height,
     List<Shadow>? shadows,
   }) {
-    return GoogleFonts.fredoka(
+    return TextStyle(
+      fontFamily: displayFamily,
+      fontFamilyFallback: fredokaFallback,
       fontSize: fontSize,
       fontWeight: fontWeight,
       color: color,
       letterSpacing: letterSpacing,
       height: height,
       shadows: shadows,
-    ).copyWith(fontFamilyFallback: fallbackStack);
+    );
   }
 
   static TextStyle tileNumeral({
     required double fontSize,
     bool isTwoDigit = false,
   }) {
-    return GoogleFonts.fredoka(
+    return TextStyle(
+      fontFamily: displayFamily,
+      fontFamilyFallback: fredokaFallback,
       fontSize: fontSize,
       fontWeight: FontWeight.w600,
       color: Colors.white,
@@ -47,7 +64,7 @@ abstract final class DotsTypography {
           blurRadius: 1.8,
         ),
       ],
-    ).copyWith(fontFamilyFallback: fallbackStack);
+    );
   }
 
   static TextStyle body({
@@ -57,25 +74,29 @@ abstract final class DotsTypography {
     double letterSpacing = 0.1,
     double? height,
   }) {
-    return GoogleFonts.nunito(
+    return TextStyle(
+      fontFamily: bodyFamily,
+      fontFamilyFallback: nunitoFallback,
       fontSize: fontSize,
       fontWeight: fontWeight,
       color: color,
       letterSpacing: letterSpacing,
       height: height,
-    ).copyWith(fontFamilyFallback: fallbackStack);
+    );
   }
 
   static TextStyle levelHeader({
     double fontSize = 15,
     Color color = DotsColors.inkSecondary,
   }) {
-    return GoogleFonts.nunito(
+    return TextStyle(
+      fontFamily: bodyFamily,
+      fontFamilyFallback: nunitoFallback,
       fontSize: fontSize,
       fontWeight: FontWeight.w800,
       color: color,
       letterSpacing: 1.8,
-    ).copyWith(fontFamilyFallback: fallbackStack);
+    );
   }
 
   static TextStyle tabular({
@@ -84,19 +105,23 @@ abstract final class DotsTypography {
     Color color = DotsColors.inkPrimary,
     double letterSpacing = 0.6,
   }) {
-    return GoogleFonts.nunito(
+    return TextStyle(
+      fontFamily: bodyFamily,
+      fontFamilyFallback: nunitoFallback,
       fontSize: fontSize,
       fontWeight: fontWeight,
       color: color,
       letterSpacing: letterSpacing,
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    ).copyWith(fontFamilyFallback: fallbackStack);
+    );
   }
 }
 
 /// Calm, natural Turkish micro-copy table from `docs/DESIGN_RESEARCH.md`.
 abstract final class DotsCopy {
   static const String appTitle = 'Dots';
+  static const String studioName = 'Connect Games';
+  static const String studioSignature = 'Dots · Connect Games';
   static const String levelOnePrompt =
       "1'den başla, tüm kareleri sırayla doldur";
   static const String fillAllCells = 'Tüm kareleri doldur!';
@@ -161,10 +186,13 @@ abstract final class DotsCopy {
   }
 }
 
-/// Global Flutter [ThemeData] anchored to the sunlit warm parchment aesthetic.
+/// Global Flutter [ThemeData] anchored to the sunlit warm parchment aesthetic
+/// with 100% bundled offline typography.
 abstract final class DotsTheme {
   static ThemeData light() {
-    final TextTheme baseText = GoogleFonts.nunitoTextTheme().apply(
+    final TextTheme baseText = ThemeData.light().textTheme.apply(
+      fontFamily: DotsTypography.bodyFamily,
+      fontFamilyFallback: DotsTypography.nunitoFallback,
       bodyColor: DotsColors.inkPrimary,
       displayColor: DotsColors.inkPrimary,
     );
@@ -172,6 +200,8 @@ abstract final class DotsTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
+      fontFamily: DotsTypography.bodyFamily,
+      fontFamilyFallback: DotsTypography.nunitoFallback,
       scaffoldBackgroundColor: DotsColors.canvasWarm,
       canvasColor: DotsColors.canvasWarm,
       colorScheme: const ColorScheme.light(

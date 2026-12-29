@@ -21,8 +21,8 @@ void main() {
   runApp(const DotsApp());
 }
 
-/// Root Flutter application for Dots — launches straight into the playable
-/// sunlit warm-parchment puzzle board with zero splash/logo friction.
+/// Root Flutter application for Dots by Connect Games — opens with a brief,
+/// sunlit animated Connect Games studio splash straight onto the playable board.
 class DotsApp extends StatelessWidget {
   const DotsApp({
     super.key,
@@ -32,6 +32,7 @@ class DotsApp extends StatelessWidget {
     this.initialCampaignIndex,
     this.autoStartTimer = true,
     this.enableAmbientAnimations = true,
+    this.showStudioSplash = true,
   });
 
   final GameController? controller;
@@ -40,6 +41,7 @@ class DotsApp extends StatelessWidget {
   final int? initialCampaignIndex;
   final bool autoStartTimer;
   final bool enableAmbientAnimations;
+  final bool showStudioSplash;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +56,7 @@ class DotsApp extends StatelessWidget {
         initialCampaignIndex: initialCampaignIndex,
         autoStartTimer: autoStartTimer,
         enableAmbientAnimations: enableAmbientAnimations,
+        showStudioSplash: showStudioSplash,
       ),
     );
   }

@@ -7,7 +7,6 @@ import 'package:dots/theme/dots_motion.dart';
 import 'package:dots/theme/dots_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// Computes the global center [Offset] of cell [coord] inside the rendered
 /// `dots_puzzle_canvas` widget.
@@ -29,14 +28,11 @@ Offset cellCenterGlobal(
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-  });
-
   Widget buildTestableApp({
     required GameController controller,
     required SoundEngine soundEngine,
     Size surfaceSize = const Size(393, 852),
+    bool showStudioSplash = false,
   }) {
     return MediaQuery(
       data: MediaQueryData(size: surfaceSize),
@@ -44,6 +40,7 @@ void main() {
         controller: controller,
         soundEngine: soundEngine,
         enableAmbientAnimations: false,
+        showStudioSplash: showStudioSplash,
       ),
     );
   }
@@ -308,6 +305,7 @@ void main() {
     expect(find.text(DotsCopy.howToPlayTitle), findsOneWidget);
     expect(find.text('Sayıları sırayla birleştir'), findsOneWidget);
     expect(find.text('Tüm kareleri doldur'), findsOneWidget);
+    expect(find.text(DotsCopy.studioSignature), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey<String>('how_to_play_close_btn')));
     await tester.pump();
@@ -341,6 +339,7 @@ void main() {
         storage: InMemoryStorageService(),
         soundEngine: sound,
         enableAmbientAnimations: false,
+        showStudioSplash: false,
       ),
     );
     await tester.pump(const Duration(seconds: 2));
@@ -507,6 +506,7 @@ void main() {
           controller: controller,
           soundEngine: sound,
           enableAmbientAnimations: true,
+          showStudioSplash: false,
         ),
       ),
     );
@@ -539,5 +539,103 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     await sound.dispose();
+  });
+
+  testWidgets('Connect Games studio splash pauses timer while visible, auto-dismisses, and supports tap-to-skip', (
+    WidgetTester tester,
+  ) async {
+    const Size size = Size(393, 852);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    // 1. Auto-dismiss flow: timer stays at 00:00 during splash and starts once dismissed
+    final GameController controller = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: true,
+    );
+    final SoundEngine sound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(
+        controller: controller,
+        soundEngine: sound,
+        surfaceSize: size,
+        showStudioSplash: true,
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsOneWidget,
+    );
+    expect(controller.isTimerRunning, isFalse);
+    expect(controller.elapsedSeconds, 0);
+
+    // Advance through enter (340ms) + part of hold (500ms): splash still visible & timer still 00:00
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsOneWidget,
+    );
+    expect(controller.isTimerRunning, isFalse);
+    expect(controller.elapsedSeconds, 0);
+
+    // Finish hold (350ms left) + exit fade (320ms)
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsNothing,
+    );
+    expect(controller.isTimerRunning, isTrue);
+    expect(controller.elapsedSeconds, 0);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(controller.elapsedSeconds, 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await sound.dispose();
+
+    // 2. Tap-to-skip flow & clean early disposal with zero leaked timers
+    final GameController skipCtrl = GameController(
+      storage: InMemoryStorageService(),
+      autoStartTimer: true,
+    );
+    final SoundEngine skipSound = SoundEngine(enableAudio: false);
+
+    await tester.pumpWidget(
+      buildTestableApp(
+        controller: skipCtrl,
+        soundEngine: skipSound,
+        surfaceSize: size,
+        showStudioSplash: true,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('studio_splash_overlay')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('studio_splash_overlay')),
+      findsNothing,
+    );
+    expect(skipCtrl.isTimerRunning, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    skipCtrl.dispose();
+    await skipSound.dispose();
   });
 }
