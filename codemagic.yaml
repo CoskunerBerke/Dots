@@ -1,4 +1,4 @@
-# Codemagic CI/CD configuration for Dots by Connect Games
+# Codemagic CI/CD configuration for Nokto by Connect Games
 # Bundle ID / Application ID: com.connectgames.dots
 #
 # Required Codemagic dashboard setup (see docs/STORE_RELEASE_GUIDE.md):
@@ -20,7 +20,7 @@
 
 workflows:
   ios-release:
-    name: Dots iOS Release (App Store & TestFlight)
+    name: Nokto iOS Release (App Store & TestFlight)
     instance_type: mac_mini_m2
     max_build_duration: 60
     integrations:
@@ -33,7 +33,7 @@ workflows:
         BUNDLE_ID: "com.connectgames.dots"
         XCODE_WORKSPACE: "ios/Runner.xcworkspace"
         XCODE_SCHEME: "Runner"
-        APP_STORE_APPLE_ID: "REPLACE_WITH_APPLE_ID"
+        APP_STORE_APPLE_ID: "6853873834"
       flutter: stable
       # Pinned to Xcode 26 (meets Apple App Store iOS 26 SDK minimum while
       # avoiding Xcode 27+ UIScene lifecycle migration surprises).
@@ -98,7 +98,7 @@ workflows:
         submit_to_app_store: false
 
   android-release:
-    name: Dots Android Release (Google Play AAB & APK)
+    name: Nokto Android Release (Google Play AAB & APK)
     # Note: `linux_x2` requires a paid Codemagic plan; switch to `mac_mini_m2`
     # to build within the free-tier monthly quota.
     instance_type: linux_x2
