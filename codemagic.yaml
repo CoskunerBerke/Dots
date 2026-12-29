@@ -67,9 +67,10 @@ workflows:
           LATEST_BUILD=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>"$ERR_FILE")
           STATUS=$?
           set -e
+          LATEST_BUILD=$(printf '%s' "$LATEST_BUILD" | tr -d '[:space:]')
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
-          elif grep -qiE "no builds|not found|empty" "$ERR_FILE"; then
+          elif grep -qiE "did not find|no builds|not found|empty" "$ERR_FILE"; then
             NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
           else
             echo "ERROR: Failed to query TestFlight build number (status=$STATUS):" >&2
@@ -143,9 +144,10 @@ workflows:
             --tracks=internal,alpha,beta,production 2>"$ERR_FILE")
           STATUS=$?
           set -e
+          LATEST_BUILD=$(printf '%s' "$LATEST_BUILD" | tr -d '[:space:]')
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
-          elif grep -qiE "no builds|not found|no releases|0 builds" "$ERR_FILE"; then
+          elif grep -qiE "did not find|no builds|not found|no releases|0 builds" "$ERR_FILE"; then
             NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
           else
             echo "ERROR: Failed to query Google Play build number (status=$STATUS):" >&2
