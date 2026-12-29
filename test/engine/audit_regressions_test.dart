@@ -19,10 +19,14 @@ class _ControlledStorageService implements StorageService {
   int activeSaves = 0;
   int maxConcurrentSaves = 0;
   bool failNextSave = false;
+  bool failLoad = false;
   Duration saveDelay = Duration.zero;
 
   @override
   Future<LevelProgress> loadProgress() {
+    if (failLoad) {
+      return Future<LevelProgress>.error(StateError('Simulated disk read error'));
+    }
     if (loadGate != null) {
       return loadGate!.future;
     }
@@ -454,6 +458,90 @@ void main() {
       expect(skipCtrl.lastEvent?.checkpointNumber, 3);
       expect(skipCtrl.lastEvent?.expectedCheckpoint, 2);
       expect(skipCtrl.path, const [GridCoord(0, 0)]);
+    });
+
+    test('P2-H4: disposing controller during pending loadProgress merges disk state instead of wiping it, and failed load never clobbers disk', () async {
+      final priorDisk = LevelProgress(
+        completedCampaignLevels: const {1, 2, 3, 4, 5, 6, 7, 8},
+        bestTimesSeconds: const {1: 9, 8: 44},
+        endlessCompletedCount: 3,
+        soundEnabled: true,
+        hapticsEnabled: true,
+      );
+      final storage = _ControlledStorageService(priorDisk)
+        ..loadGate = Completer<LevelProgress>();
+
+      final ctrl = GameController(storage: storage, autoStartTimer: false);
+      final loadFuture = ctrl.loadProgress();
+      final toggleFuture = ctrl.setSoundEnabled(false);
+
+      // Dispose BEFORE storage load resolves!
+      ctrl.dispose();
+
+      // Now disk load resolves.
+      storage.loadGate!.complete(priorDisk);
+      await loadFuture;
+      await toggleFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      // Must preserve all 8 completed levels AND apply soundEnabled: false!
+      expect(storage.diskProgress.completedCampaignLevels, const {1, 2, 3, 4, 5, 6, 7, 8});
+      expect(storage.diskProgress.bestTimeForCampaignLevel(8), 44);
+      expect(storage.diskProgress.endlessCompletedCount, 3);
+      expect(storage.diskProgress.soundEnabled, isFalse);
+
+      // Failed load must NEVER overwrite prior disk progress with empty state.
+      final failingStorage = _ControlledStorageService(priorDisk)..failLoad = true;
+      final ctrl2 = GameController(storage: failingStorage, autoStartTimer: false);
+      addTearDown(ctrl2.dispose);
+      await ctrl2.loadProgress();
+      await ctrl2.setSoundEnabled(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(failingStorage.savedSnapshots, isEmpty);
+      expect(failingStorage.diskProgress, equals(priorDisk));
+    });
+
+    test('P2-M4: replayCurrentLevel resets board and timer while preserving mode, campaignIndex, and endlessIndex', () {
+      fakeAsync((async) {
+        final ctrl = GameController(autoStartTimer: true);
+        addTearDown(ctrl.dispose);
+
+        // Endless replay must NOT increment endlessIndex or change puzzle seed.
+        ctrl.startEndlessLevel(gridSize: 4, seed: 54321);
+        final originalLevel = ctrl.level;
+        expect(ctrl.mode, GameMode.endless);
+        expect(ctrl.endlessIndex, 1);
+
+        async.elapse(const Duration(seconds: 7));
+        final sol = originalLevel.canonicalSolution;
+        for (var i = 1; i < sol.length; i++) {
+          ctrl.tapCell(sol[i]);
+        }
+        expect(ctrl.isCompleted, isTrue);
+        expect(ctrl.elapsedSeconds, 7);
+
+        ctrl.replayCurrentLevel();
+        expect(ctrl.mode, GameMode.endless);
+        expect(ctrl.endlessIndex, 1);
+        expect(ctrl.level, equals(originalLevel));
+        expect(ctrl.isCompleted, isFalse);
+        expect(ctrl.path, [originalLevel.startCoord]);
+        expect(ctrl.elapsedSeconds, 0);
+        expect(ctrl.isTimerRunning, isTrue);
+        expect(ctrl.lastEvent?.type, MoveEventType.levelLoaded);
+
+        // Campaign replay preserves campaignIndex too.
+        ctrl.loadCampaignLevel(3);
+        ctrl.requestHint(maxSteps: 2);
+        async.elapse(const Duration(seconds: 4));
+        ctrl.replayCurrentLevel();
+        expect(ctrl.mode, GameMode.campaign);
+        expect(ctrl.campaignIndex, 3);
+        expect(ctrl.hintsUsed, 0);
+        expect(ctrl.activeHint, isNull);
+        expect(ctrl.elapsedSeconds, 0);
+      });
     });
   });
 }

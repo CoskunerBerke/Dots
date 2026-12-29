@@ -78,6 +78,7 @@ class GameController extends ChangeNotifier {
 
   // Hydration & serialized save queue state.
   bool _hasHydrated = false;
+  bool _loadAttempted = false;
   bool _hasFlushedToStorage = false;
   Future<void>? _activeLoadFuture;
   final Set<int> _preHydrationCompletedLevels = <int>{};
@@ -170,14 +171,14 @@ class GameController extends ChangeNotifier {
   }
 
   Future<void> _performLoadProgress() async {
+    _loadAttempted = true;
     final LevelProgress loaded;
     try {
       loaded = await _storage.loadProgress();
     } catch (_) {
-      _hasHydrated = true;
+      // Leave _hasHydrated false so pending saves do not clobber unread disk data.
       return;
     }
-    if (_isDisposed) return;
 
     final hadPendingMutations = _preHydrationCompletedLevels.isNotEmpty ||
         _preHydrationBestTimes.isNotEmpty ||
@@ -302,6 +303,14 @@ class GameController extends ChangeNotifier {
     } else {
       startEndlessLevel(gridSize: _preferredEndlessGridSize);
     }
+  }
+
+  /// Restarts the currently loaded level from scratch while preserving
+  /// [mode], [campaignIndex], and [endlessIndex].
+  void replayCurrentLevel() {
+    if (_isDisposed) return;
+    _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
+    _safeNotifyListeners();
   }
 
   void _initializeBoardState({
@@ -1061,6 +1070,12 @@ class GameController extends ChangeNotifier {
             await pendingLoad;
           } catch (_) {}
           if (!_saveRequested) break;
+        }
+        // Never overwrite disk with an unhydrated snapshot if hydration was
+        // attempted and did not succeed.
+        if (_loadAttempted && !_hasHydrated) {
+          _saveRequested = false;
+          break;
         }
         _saveRequested = false;
         final snapshot = _progress;

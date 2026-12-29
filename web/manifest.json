@@ -1,11 +1,11 @@
 {
-    "name": "dots",
-    "short_name": "dots",
+    "name": "Dots",
+    "short_name": "Dots",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FCF6E6",
+    "theme_color": "#FCF6E6",
+    "description": "Sayıları sırayla birleştir, tüm kareleri doldur.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
