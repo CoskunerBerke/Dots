@@ -342,6 +342,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 560),
       backgroundColor: DotsColors.sheetSurface,
       barrierColor: DotsColors.modalScrim,
       builder: (BuildContext sheetContext) {
@@ -383,6 +384,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 560),
       backgroundColor: DotsColors.sheetSurface,
       barrierColor: DotsColors.modalScrim,
       builder: (BuildContext sheetContext) => const HowToPlaySheet(),
@@ -494,22 +496,30 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildPortraitLayout({required bool showLevelOneHint}) {
+    final bool isTablet = MediaQuery.sizeOf(context).shortestSide >= 600.0;
+    final double maxContentWidth = isTablet ? 600.0 : 460.0;
+    final double maxBoardLimit = isTablet ? 560.0 : 420.0;
+
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
+        constraints: BoxConstraints(maxWidth: maxContentWidth),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: isTablet ? 20 : 18,
+            vertical: isTablet ? 16 : 10,
+          ),
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
               final bool hudStacks = constraints.maxWidth < 310.0;
-              final double reservedVerticalChrome = hudStacks ? 286.0 : 240.0;
+              final double reservedVerticalChrome =
+                  hudStacks ? 286.0 : (isTablet ? 260.0 : 240.0);
               final double maxBoardH = math.max(
                 170.0,
                 constraints.maxHeight - reservedVerticalChrome,
               );
               final double maxBoardW = constraints.maxWidth;
               final double boardSize =
-                  math.min(maxBoardW, maxBoardH).clamp(170.0, 420.0);
+                  math.min(maxBoardW, maxBoardH).clamp(170.0, maxBoardLimit);
 
               return Column(
                 children: <Widget>[

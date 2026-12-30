@@ -53,6 +53,7 @@ class VictoryOverlay extends StatelessWidget {
 
     final Size viewport = MediaQuery.sizeOf(context);
     final bool compact = viewport.height < 440;
+    final bool isTablet = viewport.shortestSide >= 600.0;
 
     final Widget primaryButton = isFinalLevel
         ? TactileKeycapButton(
@@ -163,9 +164,11 @@ class VictoryOverlay extends StatelessWidget {
             ),
             // Sunlit floating celebration card
             Align(
-              alignment: compact ? Alignment.center : Alignment.bottomCenter,
+              alignment: (compact || isTablet)
+                  ? Alignment.center
+                  : Alignment.bottomCenter,
               child: SafeArea(
-                top: compact,
+                top: compact || isTablet,
                 bottom: true,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
@@ -176,7 +179,7 @@ class VictoryOverlay extends StatelessWidget {
                   ),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: compact ? 460 : 420,
+                      maxWidth: (compact || isTablet) ? 460 : 420,
                     ),
                     child: Transform.translate(
                       offset: Offset(0, (1.0 - value) * 44.0),

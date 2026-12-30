@@ -10,6 +10,9 @@ import 'package:dots/services/storage_service.dart';
 import 'package:dots/theme/dots_motion.dart';
 import 'package:dots/theme/dots_theme.dart';
 import 'package:dots/theme/dots_tokens.dart';
+import 'package:dots/widgets/how_to_play_sheet.dart';
+import 'package:dots/widgets/level_picker_sheet.dart';
+import 'package:dots/widgets/privacy_policy_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -625,7 +628,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Nokto, hiçbir kişisel verinizi'), findsOneWidget);
-      expect(find.textContaining('support@connectgames.studio'), findsOneWidget);
+      expect(find.textContaining('coskunerberke3@gmail.com'), findsOneWidget);
 
       final Finder closePrivacyBtn =
           find.byKey(const ValueKey<String>('privacy_policy_close_btn'));
@@ -957,6 +960,133 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       l500Ctrl.dispose();
       await l500Sound.dispose();
+    },
+  );
+
+  testWidgets(
+    'iPad Portrait (1024x1366) and Landscape (1366x1024) scale board cleanly and center modal sheets',
+    (WidgetTester tester) async {
+      final List<Size> ipadSizes = <Size>[
+        const Size(1024, 1366), // iPad Pro 12.9" / 13" Portrait
+        const Size(1366, 1024), // iPad Pro 12.9" / 13" Landscape
+      ];
+
+      for (final Size ipadSize in ipadSizes) {
+        tester.view.physicalSize = ipadSize;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final LevelProgress progress = LevelProgress(
+          currentLevel: 500,
+          highestUnlockedLevel: 500,
+          completedLevels: <int>{for (var i = 1; i <= 499; i++) i},
+        );
+        final GameController controller = GameController(
+          repository: repo,
+          storage: InMemoryStorageService(progress),
+          initialProgress: progress,
+          autoStartTimer: false,
+        );
+        final SoundEngine sound = SoundEngine(enableAudio: false);
+
+        await tester.pumpWidget(
+          buildTestableApp(
+            controller: controller,
+            soundEngine: sound,
+            surfaceSize: ipadSize,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('SEVİYE 500'), findsOneWidget);
+        final Rect boardRect = tester
+            .getRect(find.byKey(const ValueKey<String>('dots_puzzle_canvas')));
+        // Commanding tablet board (560px outer frame -> ~537px inner canvas),
+        // centered cleanly without sprawling 1300px wide.
+        expect(boardRect.width, greaterThanOrEqualTo(480.0));
+        expect(boardRect.width, lessThanOrEqualTo(560.0));
+        expect(
+          (boardRect.center.dx - ipadSize.width / 2.0).abs(),
+          lessThanOrEqualTo(2.0),
+        );
+        expect(tester.takeException(), isNull);
+
+        // Open 500-level Picker sheet -> verify centered <= 560px width
+        await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        final Rect sheetRect = tester.getRect(find.byType(LevelPickerSheet));
+        expect(sheetRect.width, lessThanOrEqualTo(560.0));
+        expect(
+          (sheetRect.center.dx - ipadSize.width / 2.0).abs(),
+          lessThanOrEqualTo(2.0),
+        );
+        expect(tester.takeException(), isNull);
+
+        // Dismiss sheet cleanly and verify How-to-Play + Privacy Policy sheets
+        await tester.tapAt(const Offset(20, 20));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        await tester.tap(find.byKey(const ValueKey<String>('hud_help_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        final Rect helpSheetRect = tester.getRect(find.byType(HowToPlaySheet));
+        expect(helpSheetRect.width, lessThanOrEqualTo(560.0));
+        expect(
+          (helpSheetRect.center.dx - ipadSize.width / 2.0).abs(),
+          lessThanOrEqualTo(2.0),
+        );
+
+        final Finder privacyBtn =
+            find.byKey(const ValueKey<String>('how_to_play_privacy_btn'));
+        await tester.ensureVisible(privacyBtn);
+        await tester.tap(privacyBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        final Rect privacySheetRect =
+            tester.getRect(find.byType(PrivacyPolicySheet));
+        expect(privacySheetRect.width, lessThanOrEqualTo(560.0));
+        expect(find.textContaining('coskunerberke3@gmail.com'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        final Finder closePrivacyBtn =
+            find.byKey(const ValueKey<String>('privacy_policy_close_btn'));
+        await tester.ensureVisible(closePrivacyBtn);
+        await tester.tap(closePrivacyBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final Finder closeHowToBtn =
+            find.byKey(const ValueKey<String>('how_to_play_close_btn'));
+        await tester.ensureVisible(closeHowToBtn);
+        await tester.tap(closeHowToBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Solve Level 500 -> verify centered VictoryOverlay on iPad with zero overflow
+        final List<GridCoord> sol = controller.level.canonicalSolution;
+        for (var i = 1; i < sol.length; i++) {
+          controller.tapCell(sol[i]);
+        }
+        await tester.pump(
+          DotsMotion.winModalDelay + const Duration(milliseconds: 120),
+        );
+        await tester.pump(const Duration(milliseconds: 420));
+
+        final Rect victoryRect = tester
+            .getRect(find.byKey(const ValueKey<String>('victory_overlay_card')));
+        expect(victoryRect.width, lessThanOrEqualTo(460.0));
+        expect(
+          (victoryRect.center.dx - ipadSize.width / 2.0).abs(),
+          lessThanOrEqualTo(2.0),
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        await sound.dispose();
+      }
     },
   );
 }

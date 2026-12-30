@@ -504,7 +504,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
 
   double get _innerGridDimension =>
       (widget.boardSize - (_framePadding + _frameBorderWidth) * 2)
-          .clamp(120.0, 600.0);
+          .clamp(120.0, 640.0);
 
   double _cellSizeFor(PuzzleLevel level) {
     final int maxDim = math.max(level.rows, level.cols);
@@ -1400,7 +1400,7 @@ class _PuzzleBoardPainter extends CustomPainter {
       final Offset tileCenter = center + Offset(wiggleDx, 0);
       final double tileSize = baseTileSize * scale;
       final double cornerRadius = tileSize * 0.24;
-      final double lipHeight = (tileSize * 0.10).clamp(2.2, 6.5);
+      final double lipHeight = (tileSize * 0.10).clamp(2.2, 8.0);
 
       // Calm breathing guide halo on next expected checkpoint (or tile 1 on fresh board)
       final bool isStartGuide = isFreshBoard && number == 1;
@@ -1547,7 +1547,7 @@ class _PuzzleBoardPainter extends CustomPainter {
                   : (gridDim == 5 ? 0.42 : (gridDim == 6 ? 0.41 : 0.40))));
       final double twoDigitFactor = number >= 10 ? 0.83 : 1.0;
       final double baseFontSize =
-          (cellSize * fontRatio * twoDigitFactor).clamp(13.0, 46.0);
+          (cellSize * fontRatio * twoDigitFactor).clamp(13.0, 64.0);
       final TextPainter textPainter = getNumeralPainter(number, baseFontSize);
       // Compare unscaled TextPainter width against unscaled baseTileSize so
       // animated pop/wave `scale` is applied once cleanly without double-scaling.

@@ -251,10 +251,9 @@ class _StudioSplashOverlayState extends State<StudioSplashOverlay>
             );
           },
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: 270,
-              maxHeight: 170,
-            ),
+            constraints: MediaQuery.sizeOf(context).shortestSide >= 600.0
+                ? const BoxConstraints(maxWidth: 340, maxHeight: 215)
+                : const BoxConstraints(maxWidth: 270, maxHeight: 170),
             child: Image.asset(
               _logoAssetPath,
               fit: BoxFit.contain,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/dots_theme.dart';
@@ -31,7 +33,7 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.84,
+          maxHeight: math.min(MediaQuery.sizeOf(context).height * 0.84, 680.0),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -106,7 +108,7 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
                       icon: Icons.mail_outline_rounded,
                       title: 'İletişim',
                       body:
-                          'Gizlilikle ilgili sorularınız için bize ulaşabilirsiniz:\nsupport@connectgames.studio',
+                          'Gizlilikle ilgili sorularınız için bize ulaşabilirsiniz:\n${DotsCopy.supportEmail}',
                     ),
                     const SizedBox(height: 18),
                     TactileKeycapButton(

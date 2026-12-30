@@ -202,7 +202,7 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.84,
+          maxHeight: math.min(MediaQuery.sizeOf(context).height * 0.84, 720.0),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

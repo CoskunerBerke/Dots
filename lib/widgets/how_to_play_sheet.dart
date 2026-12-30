@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -17,7 +18,11 @@ class HowToPlaySheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: math.min(MediaQuery.sizeOf(context).height * 0.86, 680.0),
+        ),
+        child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -118,6 +123,7 @@ class HowToPlaySheet extends StatelessWidget {
                   showModalBottomSheet<void>(
                     context: context,
                     isScrollControlled: true,
+                    constraints: const BoxConstraints(maxWidth: 560),
                     backgroundColor: DotsColors.sheetSurface,
                     barrierColor: DotsColors.modalScrim,
                     builder: (BuildContext sheetContext) =>
@@ -150,6 +156,7 @@ class HowToPlaySheet extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

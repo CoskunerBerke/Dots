@@ -138,6 +138,7 @@ abstract final class DotsCopy {
   static const String understoodCta = 'Anladım';
   static const String privacyPolicyTitle = 'Gizlilik Politikası';
   static const String closeCta = 'Kapat';
+  static const String supportEmail = 'coskunerberke3@gmail.com';
 
   static const String statTime = 'Süre';
   static const String statBest = 'En İyi';
@@ -237,6 +238,7 @@ abstract final class DotsTheme {
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: DotsColors.sheetSurface,
         surfaceTintColor: Colors.transparent,
+        constraints: BoxConstraints(maxWidth: 560),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
