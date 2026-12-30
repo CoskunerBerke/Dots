@@ -506,5 +506,76 @@ void main() {
         expect(ctrl.lastEvent?.type, MoveEventType.levelLoaded);
       });
     });
+
+    test('P4-H2, P4-M2, P4-M3: persistInProgressNow reports failure/retry, preserves 1-cell timer/hints, and guards post-hydration loadProgress', () async {
+      final repo = TestLevels.repo(count: 5);
+      final storage = _ControlledStorageService(LevelProgress())..failNextSave = true;
+      var now = DateTime(2026, 12, 30, 12, 0, 0);
+
+      final ctrl = GameController(
+        repository: repo,
+        storage: storage,
+        initialProgress: LevelProgress(currentLevel: 2, highestUnlockedLevel: 2, completedLevels: const {1}),
+        autoStartTimer: true,
+        now: () => now,
+      );
+      addTearDown(ctrl.dispose);
+
+      // P4-M2: spend 12s and 1 hint while still on cell 1 -> must persist 1-cell snapshot!
+      now = now.add(const Duration(seconds: 12));
+      ctrl.requestHint(maxSteps: 1);
+
+      // P4-H2: failing write returns false; retry after recovery returns true!
+      expect(await ctrl.persistInProgressNow(), isFalse);
+      expect(await ctrl.persistInProgressNow(), isTrue);
+
+      final savedSnap = storage.diskProgress.inProgress;
+      expect(savedSnap, isNotNull);
+      expect(savedSnap!.levelNumber, 2);
+      expect(savedSnap.path.length, 1);
+      expect(savedSnap.elapsedSeconds, 12);
+      expect(savedSnap.hintsUsed, 1);
+
+      // Reboot restores the 1-cell timer & hint count!
+      final resumed = GameController(
+        repository: repo,
+        storage: storage,
+        initialProgress: storage.diskProgress,
+        autoStartTimer: false,
+      );
+      addTearDown(resumed.dispose);
+      expect(resumed.currentLevelNumber, 2);
+      expect(resumed.elapsedSeconds, 12);
+      expect(resumed.hintsUsed, 1);
+
+      // P4-M3: post-hydration loadProgress must NOT clobber active gameplay!
+      resumed.tapCell(resumed.level.canonicalSolution[1]);
+      storage.diskProgress = LevelProgress(currentLevel: 1, highestUnlockedLevel: 1);
+      await resumed.loadProgress();
+      expect(resumed.currentLevelNumber, 2);
+      expect(resumed.path.length, 2);
+    });
+
+    test('P4-M4: SagaLevelRepository.fromJsonString rejects invalid structure, non-square, >7x7, >16 dots, and bad difficulty', () {
+      expect(
+        () => SagaLevelRepository.fromJsonString(
+          '{"version":1,"count":1,"levels":[{"n":1,"r":2,"c":3,"d":1,"cp":[[0,1],[5,2]],"sol":[0,1,2,5,4,3]}]}',
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => SagaLevelRepository.fromJsonString(
+          '{"version":1,"count":1,"levels":[{"n":1,"r":2,"c":2,"d":101,"cp":[[0,1],[2,2]],"sol":[0,1,3,2]}]}',
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => SagaLevelRepository.fromJsonString(
+          // Invalid diagonal canonical solution [0, 3, 1, 2]
+          '{"version":1,"count":1,"levels":[{"n":1,"r":2,"c":2,"d":1,"cp":[[0,1],[2,2]],"sol":[0,3,1,2]}]}',
+        ),
+        throwsFormatException,
+      );
+    });
   });
 }

@@ -11,12 +11,15 @@ import 'storage_service.dart';
 /// desktop platforms.
 ///
 /// Features:
+/// - Universal SQLite 3.8+ SQL (compatible with Android API 21–36 and iOS 12–26;
+///   no SQLite 3.24+ `ON CONFLICT ... DO UPDATE` syntax!)
 /// - Schema v1 with singleton `app_state` (`id = 1`) and `level_records` tables
 /// - WAL journal mode when supported for crash-safe atomic durability
 /// - Automatic transactional one-time migration from v1 `SharedPreferences`
+///   (transient read errors propagate and retry cleanly instead of disabling migration)
 /// - Strictly serialized operation queue preventing concurrent write races
-/// - Isolated corruption handling so a malformed `in_progress_path_json` never
-///   wipes unlocked levels or completion records
+/// - Isolated corruption handling so malformed `in_progress_path_json` or
+///   negative values never wipe unlocked levels or completion records
 class SqliteStorageService implements StorageService {
   SqliteStorageService({
     sqflite.DatabaseFactory? databaseFactory,
@@ -96,9 +99,18 @@ class SqliteStorageService implements StorageService {
       ),
     );
 
-    _db = db;
-    await _runOneTimeLegacyMigrationIfNeeded(db);
-    return db;
+    // Only cache `_db` AFTER one-time migration completes cleanly; close `db`
+    // on failure so transient read errors never leave an unmigrated handle.
+    try {
+      await _runOneTimeLegacyMigrationIfNeeded(db);
+      _db = db;
+      return db;
+    } catch (_) {
+      try {
+        await db.close();
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   Future<void> _createSchema(sqflite.Database db) async {
@@ -140,20 +152,27 @@ class SqliteStorageService implements StorageService {
       where: 'id = 1',
       limit: 1,
     );
-    final migrated = rows.isNotEmpty && (rows.first['migrated_from_prefs'] == 1);
-    if (migrated) {
+    if (rows.isNotEmpty && rows.first['migrated_from_prefs'] == 1) {
       return;
     }
 
-    LegacyV1Progress? legacy;
-    try {
-      legacy = await _legacyReader();
-    } catch (_) {
-      legacy = null;
-    }
-
+    // Propagate transient prefs read errors rather than swallowing as null, so
+    // `migrated_from_prefs = 1` is never permanently committed without reading v1.
+    final legacy = await _legacyReader();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+
     await db.transaction((txn) async {
+      // Recheck flag inside the transaction for strict atomicity.
+      final txnRows = await txn.query(
+        _tableAppState,
+        columns: const <String>['migrated_from_prefs'],
+        where: 'id = 1',
+        limit: 1,
+      );
+      if (txnRows.isNotEmpty && txnRows.first['migrated_from_prefs'] == 1) {
+        return;
+      }
+
       if (legacy != null && legacy.hasAnyData) {
         var highestUnlocked = 1;
         for (final levelNum in legacy.completedLevels) {
@@ -183,28 +202,14 @@ class SqliteStorageService implements StorageService {
         };
         for (final levelNum in allLegacyLevels) {
           if (levelNum < 1) continue;
-          final isCompleted = legacy.completedLevels.contains(levelNum);
-          final bestTime = legacy.bestTimesSeconds[levelNum];
-          await txn.rawInsert(
-            '''
-            INSERT INTO $_tableLevelRecords (
-              level_number, completed, best_time_seconds, best_hints_used, play_count, completed_at_ms
-            ) VALUES (?, ?, ?, NULL, 1, ?)
-            ON CONFLICT(level_number) DO UPDATE SET
-              completed = MAX(completed, excluded.completed),
-              best_time_seconds = CASE
-                WHEN best_time_seconds IS NULL THEN excluded.best_time_seconds
-                WHEN excluded.best_time_seconds IS NULL THEN best_time_seconds
-                ELSE MIN(best_time_seconds, excluded.best_time_seconds)
-              END,
-              completed_at_ms = COALESCE(completed_at_ms, excluded.completed_at_ms)
-            ''',
-            <Object?>[
-              levelNum,
-              isCompleted ? 1 : 0,
-              bestTime,
-              isCompleted ? nowMs : null,
-            ],
+          await _upsertLevelRecord(
+            txn,
+            levelNumber: levelNum,
+            completed: legacy.completedLevels.contains(levelNum),
+            bestTime: legacy.bestTimesSeconds[levelNum],
+            bestHints: null,
+            nowMs: nowMs,
+            incrementPlayCountOnWin: false,
           );
         }
       } else {
@@ -215,6 +220,86 @@ class SqliteStorageService implements StorageService {
         );
       }
     });
+  }
+
+  /// Universal SQLite 3.8+ transactional upsert compatible with Android API 21+.
+  Future<void> _upsertLevelRecord(
+    sqflite.Transaction txn, {
+    required int levelNumber,
+    required bool completed,
+    required int? bestTime,
+    required int? bestHints,
+    required int nowMs,
+    required bool incrementPlayCountOnWin,
+  }) async {
+    final safeBestTime = bestTime != null && bestTime >= 0 ? bestTime : null;
+    final safeBestHints = bestHints != null && bestHints >= 0 ? bestHints : null;
+
+    final existingRows = await txn.query(
+      _tableLevelRecords,
+      where: 'level_number = ?',
+      whereArgs: <Object?>[levelNumber],
+      limit: 1,
+    );
+
+    if (existingRows.isEmpty) {
+      await txn.insert(_tableLevelRecords, <String, Object?>{
+        'level_number': levelNumber,
+        'completed': completed ? 1 : 0,
+        'best_time_seconds': safeBestTime,
+        'best_hints_used': safeBestHints,
+        'play_count': 1,
+        'completed_at_ms': completed ? nowMs : null,
+      });
+      return;
+    }
+
+    final existing = existingRows.first;
+    final prevCompleted = existing['completed'] == 1;
+    final mergedCompleted = prevCompleted || completed;
+
+    // Repair any corrupt negative values before taking min().
+    final rawPrevTime = existing['best_time_seconds'];
+    final int? prevTime =
+        rawPrevTime is int && rawPrevTime >= 0 ? rawPrevTime : null;
+    final int? mergedTime = prevTime == null
+        ? safeBestTime
+        : safeBestTime == null
+            ? prevTime
+            : math.min(prevTime, safeBestTime);
+
+    final rawPrevHints = existing['best_hints_used'];
+    final int? prevHints =
+        rawPrevHints is int && rawPrevHints >= 0 ? rawPrevHints : null;
+    final int? mergedHints = prevHints == null
+        ? safeBestHints
+        : safeBestHints == null
+            ? prevHints
+            : math.min(prevHints, safeBestHints);
+
+    final rawPrevPlayCount = existing['play_count'];
+    final prevPlayCount =
+        rawPrevPlayCount is int && rawPrevPlayCount >= 1 ? rawPrevPlayCount : 1;
+    final nextPlayCount =
+        incrementPlayCountOnWin && completed ? prevPlayCount + 1 : prevPlayCount;
+
+    final rawCompletedAt = existing['completed_at_ms'];
+    final mergedCompletedAt = rawCompletedAt is int && rawCompletedAt > 0
+        ? rawCompletedAt
+        : (mergedCompleted ? nowMs : null);
+
+    await txn.update(
+      _tableLevelRecords,
+      <String, Object?>{
+        'completed': mergedCompleted ? 1 : 0,
+        'best_time_seconds': mergedTime,
+        'best_hints_used': mergedHints,
+        'play_count': nextPlayCount,
+        'completed_at_ms': mergedCompletedAt,
+      },
+      where: 'level_number = ?',
+      whereArgs: <Object?>[levelNumber],
+    );
   }
 
   @override
@@ -369,36 +454,16 @@ class SqliteStorageService implements StorageService {
             continue;
           }
 
-          await txn.rawInsert(
-            '''
-            INSERT INTO $_tableLevelRecords (
-              level_number, completed, best_time_seconds, best_hints_used, play_count, completed_at_ms
-            ) VALUES (?, ?, ?, ?, 1, ?)
-            ON CONFLICT(level_number) DO UPDATE SET
-              completed = MAX(completed, excluded.completed),
-              best_time_seconds = CASE
-                WHEN best_time_seconds IS NULL THEN excluded.best_time_seconds
-                WHEN excluded.best_time_seconds IS NULL THEN best_time_seconds
-                ELSE MIN(best_time_seconds, excluded.best_time_seconds)
-              END,
-              best_hints_used = CASE
-                WHEN best_hints_used IS NULL THEN excluded.best_hints_used
-                WHEN excluded.best_hints_used IS NULL THEN best_hints_used
-                ELSE MIN(best_hints_used, excluded.best_hints_used)
-              END,
-              play_count = CASE
-                WHEN excluded.completed = 1 THEN play_count + 1
-                ELSE play_count
-              END,
-              completed_at_ms = COALESCE(completed_at_ms, excluded.completed_at_ms)
-            ''',
-            <Object?>[
-              levelNum,
-              isCompleted ? 1 : 0,
-              bestTime,
-              bestHints,
-              isCompleted ? nowMs : null,
-            ],
+          await _upsertLevelRecord(
+            txn,
+            levelNumber: levelNum,
+            completed: isCompleted,
+            bestTime: bestTime,
+            bestHints: bestHints,
+            nowMs: nowMs,
+            // Only increment play_count on genuine post-sync record changes,
+            // not when flushing an unprimed full snapshot before loadProgress().
+            incrementPlayCountOnWin: _hasSyncedRecordsCache,
           );
         }
       });

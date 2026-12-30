@@ -73,6 +73,26 @@ class SagaLevelRepository {
           'Expected contiguous level number ${i + 1}, got ${level.levelNumber}',
         );
       }
+      if (level.rows != level.cols || level.rows < 2 || level.rows > 7) {
+        throw FormatException(
+          'Level ${level.levelNumber} has unsupported board size ${level.rows}x${level.cols}',
+        );
+      }
+      if (level.maxNumber < 2 || level.maxNumber > 16) {
+        throw FormatException(
+          'Level ${level.levelNumber} has unsupported checkpoint count ${level.maxNumber}',
+        );
+      }
+      if (level.difficulty < 1 || level.difficulty > 100) {
+        throw FormatException(
+          'Level ${level.levelNumber} has out-of-range difficulty ${level.difficulty}',
+        );
+      }
+      if (!level.isValidStructure) {
+        throw FormatException(
+          'Level ${level.levelNumber} failed Hamiltonian structure validation',
+        );
+      }
       parsed.add(level);
     }
 

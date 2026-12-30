@@ -139,10 +139,10 @@
       <p><strong>Nokto</strong> uygulaması kullanıcılardan ad, e-posta, telefon numarası, konum, cihaz reklam kimliği (IDFA/AAID) veya kullanım analitiği dâhil olmak üzere <strong>hiçbir kişisel veri toplamaz</strong>.</p>
 
       <h2>2. Yalnızca Cihaz İçi Yerel Depolama</h2>
-      <p>Oyun deneyiminizi sürdürebilmek amacıyla yalnızca aşağıdaki teknik tercihler ve oyun kayıtları, iOS <code>UserDefaults</code> ve Android <code>SharedPreferences</code> aracılığıyla <strong>tamamen cihazınızda yerel olarak</strong> tutulur:</p>
+      <p>Oyun deneyiminizi sürdürebilmek amacıyla yalnızca aşağıdaki teknik tercihler ve oyun kayıtları, cihazınızdaki yerel <strong>SQLite veritabanı (<code>nokto.db</code>)</strong> ve işletim sistemi tercih deposu (<code>UserDefaults</code> / <code>SharedPreferences</code>) aracılığıyla <strong>tamamen cihazınızda yerel olarak</strong> tutulur:</p>
       <ul>
-        <li>Tamamlanan bölüm numaraları ve en iyi çözüm süreleri</li>
-        <li>Sonsuz Mod tamamlanma sayacı</li>
+        <li>Tamamlanan bölüm numaraları, en iyi çözüm süreleri ve en az ipucu kayıtları</li>
+        <li>Kaldığınız aktif bölüm ve yarıda kalan oyun içi yol/süre durumu</li>
         <li>Ses ve titreşim (haptik) açık/kapalı tercihleri</li>
       </ul>
       <p>Connect Games bu bilgileri hiçbir harici sunucuya iletmez veya erişmez. Ancak cihazınızın kendi işletim sistemi yedekleme ayarları (ör. <strong>iCloud Yedekleme</strong> veya <strong>Android Otomatik Yedekleme</strong>) açıksa, yerel uygulama tercihleriniz Apple veya Google'ın standart sistem yedeklemelerine kullanıcı tercihiniz doğrultusunda dâhil edilebilir. Uygulamayı cihazınızdan kaldırdığınızda cihaz içi yerel veriler silinir.</p>
@@ -173,10 +173,10 @@
       <p><strong>Nokto</strong> does <strong>not collect any personal information</strong>, including name, email address, location, advertising identifiers (IDFA/AAID), or behavioral analytics.</p>
 
       <h2>2. Local On-Device Storage Only</h2>
-      <p>To preserve your puzzle progress and preferences, the app stores only the following non-personal gameplay state locally on your device using iOS <code>UserDefaults</code> and Android <code>SharedPreferences</code>:</p>
+      <p>To preserve your puzzle progress and preferences, the app stores only the following non-personal gameplay state locally on your device using an on-device <strong>SQLite database (<code>nokto.db</code>)</strong> and standard platform preferences (<code>UserDefaults</code> / <code>SharedPreferences</code>):</p>
       <ul>
-        <li>Completed campaign levels and personal best solve times</li>
-        <li>Endless Mode completion count</li>
+        <li>Completed level numbers, personal best solve times, and best hint counts</li>
+        <li>Current active level and mid-puzzle resume state (drawn path and elapsed timer)</li>
         <li>Sound and haptics toggle settings</li>
       </ul>
       <p>Connect Games never transmits or accesses this data on any external server. Depending on your own operating system settings, standard platform backup services (such as <strong>iCloud Backup</strong> or <strong>Android Auto Backup</strong>) may include these local preferences as part of your device backup. Uninstalling the app deletes its local on-device storage.</p>

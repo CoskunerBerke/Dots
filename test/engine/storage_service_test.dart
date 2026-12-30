@@ -278,6 +278,116 @@ void main() {
       expect(loaded.bestTimeForLevel(7), 15);
     });
 
+    test('P4-H1 & P4-M1: transient legacyReader error does not disable migration, and negative DB stats are repaired without inflating play_count', () async {
+      final tempDir = await Directory.systemTemp.createTemp('nokto_sqlite_p4_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final dbPath = p.join(tempDir.path, 'nokto.db');
+
+      var shouldFail = true;
+      var attempts = 0;
+      Future<LegacyV1Progress?> flakyLegacyReader() async {
+        attempts++;
+        if (shouldFail) {
+          throw StateError('Transient SharedPreferences failure');
+        }
+        return const LegacyV1Progress(
+          completedLevels: {1, 2},
+          bestTimesSeconds: {1: 8, 2: 14},
+          soundEnabled: false,
+          hapticsEnabled: true,
+        );
+      }
+
+      final storage = SqliteStorageService(
+        databaseFactory: databaseFactoryFfi,
+        databasePath: dbPath,
+        legacyReader: flakyLegacyReader,
+      );
+      addTearDown(storage.close);
+
+      // First attempt fails -> must propagate error and NOT set migrated_from_prefs=1!
+      await expectLater(storage.loadProgress(), throwsStateError);
+      expect(attempts, 1);
+
+      // Second attempt succeeds -> runs migration cleanly!
+      shouldFail = false;
+      final migrated = await storage.loadProgress();
+      expect(attempts, 2);
+      expect(migrated.completedLevels, const {1, 2});
+      expect(migrated.bestTimeForLevel(2), 14);
+      expect(migrated.soundEnabled, isFalse);
+      await storage.close();
+
+      // Inject corrupt negative best_time_seconds & best_hints_used into level 2
+      final rawDb = await databaseFactoryFfi.openDatabase(dbPath);
+      await rawDb.update(
+        'level_records',
+        <String, Object?>{'best_time_seconds': -99, 'best_hints_used': -5},
+        where: 'level_number = 2',
+      );
+      await rawDb.close();
+
+      // Unprimed saveProgress should repair negative stats to positive values
+      // and must NOT spuriously bump play_count from 1 to 2!
+      final storage2 = SqliteStorageService(
+        databaseFactory: databaseFactoryFfi,
+        databasePath: dbPath,
+        legacyReader: () async => null,
+      );
+      addTearDown(storage2.close);
+      await storage2.saveProgress(
+        LevelProgress(
+          currentLevel: 3,
+          highestUnlockedLevel: 3,
+          completedLevels: const {1, 2},
+          bestTimesSeconds: const {1: 8, 2: 16},
+          bestHintsUsed: const {2: 1},
+        ),
+      );
+      final repaired = await storage2.loadProgress();
+      expect(repaired.bestTimeForLevel(2), 16);
+      expect(repaired.bestHintsForLevel(2), 1);
+
+      await storage2.close();
+      final checkDb = await databaseFactoryFfi.openDatabase(dbPath);
+      final row = (await checkDb.query('level_records', where: 'level_number = 2')).first;
+      expect(row['play_count'], 1);
+      await checkDb.close();
+    });
+
+    test('P4-H3: SharedPreferencesStorageService preserves v1 progress on partial split v2 keys and stores atomic nokto_progress_v2', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'dots_completed_campaign_levels': <String>['1', '2', '3'],
+        'dots_best_times_seconds': '{"1": 6, "3": 18}',
+        'nokto_v2_sound_enabled': false, // Partial split v2 key only!
+      });
+
+      final storage = SharedPreferencesStorageService();
+      final merged = await storage.loadProgress();
+      expect(merged.completedLevels, const {1, 2, 3});
+      expect(merged.bestTimeForLevel(1), 6);
+      expect(merged.bestTimeForLevel(3), 18);
+      expect(merged.highestUnlockedLevel, 4);
+      expect(merged.soundEnabled, isFalse);
+
+      // Saving persists one atomic JSON key and serializes concurrent load behind save.
+      final saveFuture = storage.saveProgress(
+        merged.copyWith(currentLevel: 4, hapticsEnabled: false),
+      );
+      final loadFuture = storage.loadProgress();
+      await saveFuture;
+      final afterSave = await loadFuture;
+      expect(afterSave.currentLevel, 4);
+      expect(afterSave.hapticsEnabled, isFalse);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('nokto_progress_v2'), isNotNull);
+    });
+
     test('GameController keeps strictly best times & hints across replays and persists settings', () {
       fakeAsync((async) {
         final repo = TestLevels.repo(count: 5);

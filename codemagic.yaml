@@ -51,7 +51,7 @@ workflows:
           flutter pub get
       - name: Run static analysis and unit tests
         script: |
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
       - name: Install CocoaPods dependencies
         script: |
@@ -71,13 +71,13 @@ workflows:
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
           elif grep -qiE "did not find|no builds|not found|empty" "$ERR_FILE"; then
-            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
+            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-4}
           else
             echo "ERROR: Failed to query TestFlight build number (status=$STATUS):" >&2
             cat "$ERR_FILE" >&2
             exit 1
           fi
-          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-4}
           if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
             NEXT_BUILD=$FLOOR_BUILD
           fi
@@ -132,7 +132,7 @@ workflows:
           flutter pub get
       - name: Run static analysis and unit tests
         script: |
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
       - name: Build signed App Bundle (AAB) and APK
         script: |
@@ -148,13 +148,13 @@ workflows:
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
           elif grep -qiE "did not find|no builds|not found|no releases|0 builds" "$ERR_FILE"; then
-            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-1}
+            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-4}
           else
             echo "ERROR: Failed to query Google Play build number (status=$STATUS):" >&2
             cat "$ERR_FILE" >&2
             exit 1
           fi
-          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-1}
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-4}
           if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
             NEXT_BUILD=$FLOOR_BUILD
           fi

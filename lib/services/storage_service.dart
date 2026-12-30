@@ -44,11 +44,18 @@ abstract class StorageService {
 ///
 /// Used directly on Web (`kIsWeb`) and provides fault-tolerant legacy v1
 /// preference reading for one-time SQLite migration on native platforms.
+///
+/// Serializes all reads, writes, and clears on a single FIFO queue and stores
+/// v2 progress atomically in one JSON key (`nokto_progress_v2`), while keeping
+/// seamless read fallback for earlier split `nokto_v2_*` and legacy v1 keys.
 class SharedPreferencesStorageService implements StorageService {
   SharedPreferencesStorageService({SharedPreferences? preferences})
       : _injectedPreferences = preferences;
 
-  // v2 keys (full 1..500 Saga + mid-level resume snapshot)
+  // Atomic v2 JSON payload key.
+  static const String _keyV2Atomic = 'nokto_progress_v2';
+
+  // Earlier split v2 keys (supported on read/clear for seamless migration).
   static const String _keyV2CurrentLevel = 'nokto_v2_current_level';
   static const String _keyV2HighestUnlocked = 'nokto_v2_highest_unlocked';
   static const String _keyV2CompletedLevels = 'nokto_v2_completed_levels';
@@ -66,29 +73,38 @@ class SharedPreferencesStorageService implements StorageService {
   static const String legacyKeyHapticsEnabled = 'dots_haptics_enabled';
 
   final SharedPreferences? _injectedPreferences;
-  Future<void> _writeTail = Future<void>.value();
+  Future<void> _opTail = Future<void>.value();
 
   Future<SharedPreferences> _getPrefs() async {
     return _injectedPreferences ?? SharedPreferences.getInstance();
   }
 
-  Future<void> _enqueueWrite(Future<void> Function() action) {
-    final next = _writeTail.then((_) => action(), onError: (_) => action());
-    _writeTail = next.catchError((Object _) {});
-    return next;
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opTail = _opTail.then((_) async {
+      try {
+        final result = await action();
+        if (!completer.isCompleted) {
+          completer.complete(result);
+        }
+      } catch (error, stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      }
+    });
+    return completer.future;
   }
 
-  /// Reads legacy v1 progress safely with per-key isolation.
-  /// Returns `null` if no legacy keys are present or prefs cannot be opened.
+  /// Reads legacy v1 progress safely with per-key parsing isolation.
+  ///
+  /// Returns `null` when no legacy keys exist. Propagates platform errors from
+  /// opening [SharedPreferences] so callers (such as [SqliteStorageService]
+  /// one-time migration) can distinguish "absent" from "transient read error".
   static Future<LegacyV1Progress?> readLegacyV1FromPrefs({
     SharedPreferences? preferences,
   }) async {
-    final SharedPreferences prefs;
-    try {
-      prefs = preferences ?? await SharedPreferences.getInstance();
-    } catch (_) {
-      return null;
-    }
+    final prefs = preferences ?? await SharedPreferences.getInstance();
 
     final hasLegacyKey = prefs.containsKey(legacyKeyCompletedCampaign) ||
         prefs.containsKey(legacyKeyBestTimes) ||
@@ -113,56 +129,149 @@ class SharedPreferencesStorageService implements StorageService {
   }
 
   @override
-  Future<LevelProgress> loadProgress() async {
-    final SharedPreferences prefs;
-    try {
-      prefs = await _getPrefs();
-    } catch (_) {
-      return LevelProgress();
-    }
-
-    final hasV2 = prefs.containsKey(_keyV2CurrentLevel) ||
-        prefs.containsKey(_keyV2HighestUnlocked) ||
-        prefs.containsKey(_keyV2CompletedLevels) ||
-        prefs.containsKey(_keyV2BestTimes) ||
-        prefs.containsKey(_keyV2BestHints) ||
-        prefs.containsKey(_keyV2InProgress) ||
-        prefs.containsKey(_keyV2SoundEnabled) ||
-        prefs.containsKey(_keyV2HapticsEnabled);
-
-    if (!hasV2) {
-      final legacy = await readLegacyV1FromPrefs(preferences: prefs);
-      if (legacy != null) {
-        return _fromLegacy(legacy);
+  Future<LevelProgress> loadProgress() {
+    return _enqueue<LevelProgress>(() async {
+      final SharedPreferences prefs;
+      try {
+        prefs = await _getPrefs();
+      } catch (_) {
+        return LevelProgress();
       }
-      return LevelProgress();
-    }
 
-    final completed = _readPositiveIntSet(prefs, _keyV2CompletedLevels);
-    final bestTimes = _readIntMap(prefs, _keyV2BestTimes);
-    final bestHints = _readIntMap(prefs, _keyV2BestHints);
-    final rawCurrent = _readPositiveInt(prefs, _keyV2CurrentLevel, fallback: 1);
-    final rawHighest =
-        _readPositiveInt(prefs, _keyV2HighestUnlocked, fallback: 1);
-    final inProgress = _readInProgress(prefs);
-    final sound = _readBool(prefs, _keyV2SoundEnabled, defaultValue: true);
-    final haptics = _readBool(prefs, _keyV2HapticsEnabled, defaultValue: true);
+      // 1. Primary path: single atomic v2 JSON payload.
+      final atomic = _readAtomicV2(prefs);
+      if (atomic != null) {
+        return atomic;
+      }
 
-    return LevelProgress(
-      currentLevel: rawCurrent,
-      highestUnlockedLevel: rawHighest,
-      completedLevels: completed,
-      bestTimesSeconds: bestTimes,
-      bestHintsUsed: bestHints,
-      inProgress: inProgress,
-      soundEnabled: sound,
-      hapticsEnabled: haptics,
-    );
+      // 2. Fallback: read any split v2 keys AND legacy v1 keys, merging so a
+      //    partial v2 write can never discard prior v1 progress.
+      final hasSplitV2 = prefs.containsKey(_keyV2CurrentLevel) ||
+          prefs.containsKey(_keyV2HighestUnlocked) ||
+          prefs.containsKey(_keyV2CompletedLevels) ||
+          prefs.containsKey(_keyV2BestTimes) ||
+          prefs.containsKey(_keyV2BestHints) ||
+          prefs.containsKey(_keyV2InProgress) ||
+          prefs.containsKey(_keyV2SoundEnabled) ||
+          prefs.containsKey(_keyV2HapticsEnabled);
+
+      LegacyV1Progress? legacy;
+      try {
+        legacy = await readLegacyV1FromPrefs(preferences: prefs);
+      } catch (_) {
+        legacy = null;
+      }
+
+      if (!hasSplitV2) {
+        if (legacy != null) {
+          return _fromLegacy(legacy);
+        }
+        return LevelProgress();
+      }
+
+      final completed = _readPositiveIntSet(prefs, _keyV2CompletedLevels);
+      final bestTimes = _readIntMap(prefs, _keyV2BestTimes);
+      final bestHints = _readIntMap(prefs, _keyV2BestHints);
+      var currentLevel =
+          _readPositiveInt(prefs, _keyV2CurrentLevel, fallback: 1);
+      var highestUnlocked =
+          _readPositiveInt(prefs, _keyV2HighestUnlocked, fallback: 1);
+      final inProgress = _readInProgress(prefs);
+      var sound = _readBool(
+        prefs,
+        _keyV2SoundEnabled,
+        defaultValue: legacy?.soundEnabled ?? true,
+      );
+      var haptics = _readBool(
+        prefs,
+        _keyV2HapticsEnabled,
+        defaultValue: legacy?.hapticsEnabled ?? true,
+      );
+
+      if (legacy != null) {
+        completed.addAll(legacy.completedLevels);
+        for (final entry in legacy.bestTimesSeconds.entries) {
+          final existing = bestTimes[entry.key];
+          if (existing == null || entry.value < existing) {
+            bestTimes[entry.key] = entry.value;
+          }
+        }
+        final legacyUnlocked = _computeHighestUnlocked(legacy.completedLevels);
+        if (legacyUnlocked > highestUnlocked) {
+          highestUnlocked = legacyUnlocked;
+        }
+        if (!prefs.containsKey(_keyV2CurrentLevel) &&
+            legacyUnlocked > currentLevel) {
+          currentLevel = legacyUnlocked;
+        }
+        if (!prefs.containsKey(_keyV2SoundEnabled)) {
+          sound = legacy.soundEnabled;
+        }
+        if (!prefs.containsKey(_keyV2HapticsEnabled)) {
+          haptics = legacy.hapticsEnabled;
+        }
+      }
+
+      return LevelProgress(
+        currentLevel: currentLevel,
+        highestUnlockedLevel: highestUnlocked,
+        completedLevels: completed,
+        bestTimesSeconds: bestTimes,
+        bestHintsUsed: bestHints,
+        inProgress: inProgress,
+        soundEnabled: sound,
+        hapticsEnabled: haptics,
+      );
+    });
   }
 
-  static LevelProgress _fromLegacy(LegacyV1Progress legacy) {
+  static LevelProgress? _readAtomicV2(SharedPreferences prefs) {
+    try {
+      final raw = prefs.get(_keyV2Atomic);
+      if (raw is! String || raw.isEmpty) {
+        return null;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<Object?, Object?>) {
+        return null;
+      }
+
+      final rawCurrent = decoded['currentLevel'];
+      final currentLevel =
+          rawCurrent is int && rawCurrent >= 1 ? rawCurrent : 1;
+
+      final rawHighest = decoded['highestUnlockedLevel'];
+      final highestUnlocked =
+          rawHighest is int && rawHighest >= 1 ? rawHighest : 1;
+
+      final completed = _parsePositiveIntSet(decoded['completedLevels']);
+      final bestTimes = _parseIntMap(decoded['bestTimesSeconds']);
+      final bestHints = _parseIntMap(decoded['bestHintsUsed']);
+      final inProgress = InProgressSnapshot.tryFromJson(decoded['inProgress']);
+
+      final rawSound = decoded['soundEnabled'];
+      final soundEnabled = rawSound is bool ? rawSound : true;
+      final rawHaptics = decoded['hapticsEnabled'];
+      final hapticsEnabled = rawHaptics is bool ? rawHaptics : true;
+
+      return LevelProgress(
+        currentLevel: currentLevel,
+        highestUnlockedLevel: highestUnlocked,
+        completedLevels: completed,
+        bestTimesSeconds: bestTimes,
+        bestHintsUsed: bestHints,
+        inProgress: inProgress,
+        soundEnabled: soundEnabled,
+        hapticsEnabled: hapticsEnabled,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int _computeHighestUnlocked(Set<int> completedLevels) {
     var highestUnlocked = 1;
-    for (final levelNum in legacy.completedLevels) {
+    for (final levelNum in completedLevels) {
       if (levelNum >= 1 && levelNum <= LevelProgress.defaultTotalLevels) {
         highestUnlocked = math.max(
           highestUnlocked,
@@ -170,6 +279,11 @@ class SharedPreferencesStorageService implements StorageService {
         );
       }
     }
+    return highestUnlocked;
+  }
+
+  static LevelProgress _fromLegacy(LegacyV1Progress legacy) {
+    final highestUnlocked = _computeHighestUnlocked(legacy.completedLevels);
     return LevelProgress(
       currentLevel: highestUnlocked,
       highestUnlockedLevel: highestUnlocked,
@@ -180,53 +294,58 @@ class SharedPreferencesStorageService implements StorageService {
     );
   }
 
-  static Set<int> _readPositiveIntSet(SharedPreferences prefs, String key) {
+  static Set<int> _parsePositiveIntSet(Object? raw) {
     final result = <int>{};
-    try {
-      final raw = prefs.get(key);
-      if (raw is List<Object?>) {
-        for (final item in raw) {
-          final parsed = item is int
-              ? item
-              : item is String
-                  ? int.tryParse(item)
-                  : null;
-          if (parsed != null && parsed > 0) {
-            result.add(parsed);
-          }
+    if (raw is List<Object?>) {
+      for (final item in raw) {
+        final parsed = item is int
+            ? item
+            : item is String
+                ? int.tryParse(item)
+                : null;
+        if (parsed != null && parsed > 0) {
+          result.add(parsed);
         }
       }
-    } catch (_) {
-      // Ignore corrupt key without affecting other persisted fields.
     }
     return result;
   }
 
-  static Map<int, int> _readIntMap(SharedPreferences prefs, String key) {
+  static Map<int, int> _parseIntMap(Object? raw) {
     final result = <int, int>{};
+    if (raw is Map<Object?, Object?>) {
+      for (final entry in raw.entries) {
+        final k = entry.key;
+        final v = entry.value;
+        final levelNum = k is int
+            ? k
+            : k is String
+                ? int.tryParse(k)
+                : null;
+        if (levelNum != null && levelNum > 0 && v is int && v >= 0) {
+          result[levelNum] = v;
+        }
+      }
+    }
+    return result;
+  }
+
+  static Set<int> _readPositiveIntSet(SharedPreferences prefs, String key) {
+    try {
+      return _parsePositiveIntSet(prefs.get(key));
+    } catch (_) {
+      return <int>{};
+    }
+  }
+
+  static Map<int, int> _readIntMap(SharedPreferences prefs, String key) {
     try {
       final raw = prefs.get(key);
       if (raw is String && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<Object?, Object?>) {
-          for (final entry in decoded.entries) {
-            final k = entry.key;
-            final v = entry.value;
-            final levelNum = k is int
-                ? k
-                : k is String
-                    ? int.tryParse(k)
-                    : null;
-            if (levelNum != null && levelNum > 0 && v is int && v >= 0) {
-              result[levelNum] = v;
-            }
-          }
-        }
+        return _parseIntMap(jsonDecode(raw));
       }
-    } catch (_) {
-      // Ignore malformed JSON without wiping valid fields.
-    }
-    return result;
+    } catch (_) {}
+    return <int, int>{};
   }
 
   static int _readPositiveInt(
@@ -269,51 +388,47 @@ class SharedPreferencesStorageService implements StorageService {
 
   @override
   Future<void> saveProgress(LevelProgress progress) {
-    return _enqueueWrite(() async {
+    return _enqueue<void>(() async {
       final prefs = await _getPrefs();
-
-      await prefs.setInt(_keyV2CurrentLevel, progress.currentLevel);
-      await prefs.setInt(_keyV2HighestUnlocked, progress.highestUnlockedLevel);
 
       final completedList = progress.completedLevels
           .where((e) => e > 0)
           .toList()
         ..sort();
-      await prefs.setStringList(
-        _keyV2CompletedLevels,
-        completedList.map((e) => e.toString()).toList(growable: false),
-      );
 
       final encodedTimes = <String, int>{
         for (final entry in progress.bestTimesSeconds.entries)
           if (entry.key > 0 && entry.value >= 0)
             entry.key.toString(): entry.value,
       };
-      await prefs.setString(_keyV2BestTimes, jsonEncode(encodedTimes));
 
       final encodedHints = <String, int>{
         for (final entry in progress.bestHintsUsed.entries)
           if (entry.key > 0 && entry.value >= 0)
             entry.key.toString(): entry.value,
       };
-      await prefs.setString(_keyV2BestHints, jsonEncode(encodedHints));
 
-      final snap = progress.inProgress;
-      if (snap != null) {
-        await prefs.setString(_keyV2InProgress, jsonEncode(snap.toJson()));
-      } else {
-        await prefs.remove(_keyV2InProgress);
-      }
+      final payload = <String, Object?>{
+        'v': 2,
+        'currentLevel': progress.currentLevel,
+        'highestUnlockedLevel': progress.highestUnlockedLevel,
+        'completedLevels': completedList,
+        'bestTimesSeconds': encodedTimes,
+        'bestHintsUsed': encodedHints,
+        'inProgress': progress.inProgress?.toJson(),
+        'soundEnabled': progress.soundEnabled,
+        'hapticsEnabled': progress.hapticsEnabled,
+      };
 
-      await prefs.setBool(_keyV2SoundEnabled, progress.soundEnabled);
-      await prefs.setBool(_keyV2HapticsEnabled, progress.hapticsEnabled);
+      await prefs.setString(_keyV2Atomic, jsonEncode(payload));
     });
   }
 
   @override
   Future<void> clear() {
-    return _enqueueWrite(() async {
+    return _enqueue<void>(() async {
       final prefs = await _getPrefs();
+      await prefs.remove(_keyV2Atomic);
       await prefs.remove(_keyV2CurrentLevel);
       await prefs.remove(_keyV2HighestUnlocked);
       await prefs.remove(_keyV2CompletedLevels);

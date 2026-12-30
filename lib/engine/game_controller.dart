@@ -102,7 +102,9 @@ class GameController extends ChangeNotifier {
 
   bool _isSaving = false;
   bool _saveRequested = false;
-  Completer<void>? _saveIdleCompleter;
+  bool _isDirty = false;
+  bool _lastSaveSucceeded = true;
+  Completer<bool>? _saveIdleCompleter;
 
   // --- Public Read-Only State ---
 
@@ -173,8 +175,11 @@ class GameController extends ChangeNotifier {
 
   /// Hydrates [progress] from [StorageService], merging any local wins,
   /// mid-level progress, or settings toggled before hydration completed.
+  ///
+  /// No-ops once hydration has already succeeded so post-hydration calls cannot
+  /// clobber active gameplay.
   Future<void> loadProgress() {
-    if (_isDisposed) {
+    if (_isDisposed || _hasHydrated) {
       return Future<void>.value();
     }
     if (_activeLoadFuture != null) {
@@ -294,12 +299,13 @@ class GameController extends ChangeNotifier {
   /// Immediately flushes the latest active level, path, elapsed seconds, and
   /// hint count to persistent storage.
   ///
+  /// Returns `true` iff the latest snapshot was persisted cleanly to storage.
   /// Call from `WidgetsBindingObserver.didChangeAppLifecycleState` on
   /// `paused` / `inactive` / `detached` so app kills or phone reboots never
   /// lose mid-puzzle progress.
-  Future<void> persistInProgressNow() {
+  Future<bool> persistInProgressNow() {
     if (_isDisposed) {
-      return Future<void>.value();
+      return Future<bool>.value(false);
     }
     if (!_isCompleted) {
       _updateInProgressState();
@@ -430,7 +436,12 @@ class GameController extends ChangeNotifier {
     InProgressSnapshot snapshot,
     PuzzleLevel level,
   ) {
-    if (snapshot.path.length <= 1 || snapshot.path.length > level.totalCells) {
+    if (snapshot.path.isEmpty || snapshot.path.length > level.totalCells) {
+      return false;
+    }
+    if (snapshot.path.length == 1 &&
+        snapshot.elapsedSeconds == 0 &&
+        snapshot.hintsUsed == 0) {
       return false;
     }
     if (!HamiltonianSolver.isValidPrefix(level, snapshot.path)) {
@@ -1127,11 +1138,14 @@ class GameController extends ChangeNotifier {
 
   void _updateInProgressState() {
     final levelNum = _level.levelNumber;
-    final InProgressSnapshot? snapshot = _path.length > 1
+    final currentElapsed = elapsedSeconds;
+    final hasProgressToSave =
+        _path.length > 1 || currentElapsed > 0 || _hintsUsed > 0;
+    final InProgressSnapshot? snapshot = hasProgressToSave
         ? InProgressSnapshot(
             levelNumber: levelNum,
             path: _path,
-            elapsedSeconds: elapsedSeconds,
+            elapsedSeconds: currentElapsed,
             hintsUsed: _hintsUsed,
           )
         : null;
@@ -1207,16 +1221,17 @@ class GameController extends ChangeNotifier {
   }
 
   void _scheduleSave() {
+    _isDirty = true;
     _saveRequested = true;
-    _saveIdleCompleter ??= Completer<void>();
+    _saveIdleCompleter ??= Completer<bool>();
     if (!_isSaving) {
       unawaited(_drainSaveQueue());
     }
   }
 
-  Future<void> _scheduleSaveAndWait() {
+  Future<bool> _scheduleSaveAndWait() {
     _scheduleSave();
-    return _saveIdleCompleter?.future ?? Future<void>.value();
+    return _saveIdleCompleter?.future ?? Future<bool>.value(false);
   }
 
   Future<void> _drainSaveQueue() async {
@@ -1238,14 +1253,22 @@ class GameController extends ChangeNotifier {
         // attempted and did not succeed.
         if (_loadAttempted && !_hasHydrated) {
           _saveRequested = false;
+          _lastSaveSucceeded = false;
           break;
         }
         _saveRequested = false;
         final snapshot = _progress;
         try {
           await _storage.saveProgress(snapshot);
+          _lastSaveSucceeded = true;
+          if (!_saveRequested) {
+            _isDirty = false;
+          }
         } catch (_) {
-          // Storage errors must never interrupt gameplay or stall future saves.
+          // Preserve dirty state so a subsequent persist/mutation retries cleanly,
+          // and report false to callers awaiting persistence confirmation.
+          _isDirty = true;
+          _lastSaveSucceeded = false;
         }
       }
     } finally {
@@ -1256,7 +1279,7 @@ class GameController extends ChangeNotifier {
         final completer = _saveIdleCompleter;
         _saveIdleCompleter = null;
         if (completer != null && !completer.isCompleted) {
-          completer.complete();
+          completer.complete(_lastSaveSucceeded && !_isDirty);
         }
       }
     }
