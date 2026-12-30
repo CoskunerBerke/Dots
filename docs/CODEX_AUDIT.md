@@ -240,6 +240,34 @@ Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, 
 - **`flutter test`**: **54/54 passed!** (44 engine + 10 widget/UI regression tests, including hung-storage timeout deadlock, transient migration error retry, negative DB stat repair, active-level picker resume, Level 500 incomplete gate, and `320×568` HUD stacking)
 - **`flutter build web --no-tree-shake-icons`**: Built cleanly (`build/web`).
 
+---
+
+## Phase 5: Final Apple App Store Rejection-Risk Audit (`55873a6`, `bc3f8d0` → `d313ddf`, `0725a9d`)
+
+Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, high reasoning) + independent UTF-8 byte-count, HTML5 tag-balance, iOS plist/privacy manifest, and Flutter 57-test verification.
+
+### Findings Caught & Resolved
+1. **[HIGH — Guideline 2.3] ASO Keywords exceeded Apple's 100 UTF-8 byte limit** (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`)
+   - Original 92-char Turkish keyword string weighed **101 UTF-8 bytes** (Turkish `ı/ç/ş` are 2 bytes each).
+   - **Fixed (`d313ddf`):** Trimmed `,oyun` → **87 chars / 96 UTF-8 bytes**, 0 spaces after commas, 0 title/subtitle duplicates.
+2. **[MEDIUM — Build `1.1.0 (5)` guarantee]** (`pubspec.yaml`, `codemagic.yaml`)
+   - **Fixed (`d313ddf`):** Bumped `pubspec.yaml` to `1.1.0+5` and enforced `MIN_BUILD=5` (`max(5, latest+1, PROJECT_BUILD_NUMBER)`) in both `ios-release` and `android-release` workflows.
+3. **[MEDIUM — Guideline 5.1.1(i) in-app privacy retention/deletion & hosted URL]** (`lib/theme/dots_theme.dart`, `lib/widgets/privacy_policy_sheet.dart`)
+   - **Fixed (`0725a9d`):** Added explicit local SQLite (`nokto.db`) + automatic deletion-by-uninstall copy and displayed the hosted Privacy Policy URL (`https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html`) alongside `coskunerberke3@gmail.com`.
+4. **[MEDIUM — Guidelines 2.1 & 4.0 iOS Accessibility Large Dynamic Type overflow]** (`game_screen.dart`, `top_hud.dart`, `level_picker_sheet.dart`, `tactile_button.dart`, `how_to_play_sheet.dart`, `victory_overlay.dart`)
+   - **Fixed (`0725a9d`):** Added `FittedBox(fit: BoxFit.scaleDown)` & flexible min-height scaling on action dock, feedback slot, status strip pills, picker header/tiles, and victory stat cards + verified zero overflow at `TextScaler.linear(2.5)` on `320×568` and `375×667`.
+5. **[LOW — Guideline 2.3 & Release Guide sync]** (`docs/APP_STORE_SUBMISSION_CHECKLIST.md`, `docs/STORE_RELEASE_GUIDE.md`)
+   - **Fixed (`d313ddf`):** Aligned Smart Hint description with unique-solution 500-level puzzles (`1.211 / 4.000` chars), replaced stale `beta_groups: [Internal Testers]` guide wording with App Store Connect automatic internal distribution, and updated remaining `Dots` Google Play refs to `Nokto`.
+
+### Final App Store Pre-Submission Sign-Off (`d313ddf`, `0725a9d` — PASSED)
+- **Guideline 1.5 (Support Contact):** `coskunerberke3@gmail.com` across `lib/`, `docs/index.html`, `docs/PRIVACY_POLICY.html`, `docs/APP_STORE_SUBMISSION_CHECKLIST.md`, and `docs/STORE_RELEASE_GUIDE.md`; `0` `connectgames.studio` remnants; valid balanced HTML5 on both web pages.
+- **Guideline 2.1 & 4.0 (iPad & Accessibility):** Clean iPad Portrait (`1024×1366`) & Landscape (`1366×1024`) scaling (`maxBoard <= 560`, centered `maxWidth: 560` sheets, centered `VictoryOverlay`) plus zero overflow at `2.5x` Dynamic Type.
+- **Guideline 5.1.1 & iOS Config:** `Info.plist` (`Nokto`, `tr`, `ITSAppUsesNonExemptEncryption = false`, 4 iPad orientations, 0 unused permissions), `PrivacyInfo.xcprivacy` (`CA92.1`, `NSPrivacyTracking = false`, empty collected data), 19/19 opaque RGB AppIcon PNGs.
+- **`flutter analyze`**: **No issues found!**
+- **`flutter test`**: **57/57 passed!** (45 engine incl. full 1→500 sequential SQLite playthrough + 12 widget/iPad/Dynamic Type tests)
+- **Deployment Pre-Flight Reminder:** Push local `main` to `origin/main` and enable GitHub Pages (`main /docs`) so both live URLs (`https://coskunerberke.github.io/Dots/` and `https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html`) return HTTP 200 before submitting in App Store Connect.
+
+
 
 
 
