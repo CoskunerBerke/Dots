@@ -167,6 +167,81 @@ Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, 
 - **`flutter test`**: **52/52 passed!** (40 engine + 12 UI/splash/privacy tests)
 - **`flutter build web --no-tree-shake-icons`**: Built cleanly (`build/web`).
 
+---
+
+## Phase 4: Nokto v2 — 500-Level Saga, ACID SQLite Persistence, 16-Color 2×2..7×7 UI & Zero-Flash Boot (`e76ad72`)
+
+Audit tool: OpenAI Codex CLI (`codex exec -s read-only`, model `gpt-6.3-astra`, high reasoning) + independent source, SQLite compatibility, Dart VM hint-latency, and plugin-manifest verification at `HEAD = e76ad72`.
+
+### Verified Clean / Sound
+- **500-Level Saga Dataset (`assets/levels/levels_500.json`, 91,811 B)**: Independently verified **500/500 mathematically unique (`solutions == 1`)**, contiguous `1..500`, monotonic `d: 1..100`, exact tiers (`2×2` L1–8, `3×3` L9–40, `4×4` L41–125, `5×5` L126–275, `6×6` L276–420, `7×7` L421–500), `maxNumber <= 16`, 0 duplicate fingerprints/solutions, and 0 D4 symmetry duplicates across `5×5..7×7`.
+- **Hint Performance (`lib/engine/hint_engine.dart`)**: Aggregate `120k` budget on `>5×5` prevents multi-million-node freezes. Measured worst bundled hint latency on Dart VM: **`0.95 ms`** (`6×6` L396) and **`5.97 ms`** (`7×7` L498); synthetic sparse `7×7` worst case **`47 ms`**.
+- **SQLite WAL, iOS Privacy & Web Isolation**: `PRAGMA journal_mode=WAL` runs via `rawQuery()` inside `onConfigure` (outside any transaction — valid on iOS/Android); `sqflite_darwin 2.4.1+1` bundles its own `PrivacyInfo.xcprivacy` (iOS 12.0+); `build/web/main.dart.js` cleanly tree-shakes SQLite via conditional factory; `SoundEngine` clamps checkpoints `11..16` safely to `node_hit_10.wav`.
+- **Endless Mode Removal (Code)**: Zero Endless Mode remnants in `lib/` or `test/`.
+
+### Verified Actionable Findings
+
+#### CRITICAL
+1. **P4-C1 — SQLite `ON CONFLICT(...) DO UPDATE` breaks Android 5–10 (API 21–29) (`@architect`, `lib/services/sqlite_storage_service.dart:188–208, 372–402`)**
+   - `ON CONFLICT(level_number) DO UPDATE SET` requires SQLite ≥ 3.24.0 (Android API 30+ / Android 11+), while `minSdk` is `21` (Android 5–10 ships SQLite 3.8–3.22). Both v1→v2 migration and saving level wins throw a SQL syntax error near `DO` on API 21–29.
+   - **Fix:** Replace both UPSERTs with universal SQLite transactional lookup/insert/update (e.g., query row by PK inside the transaction, `txn.insert` if absent, `txn.update` if present — or `INSERT OR IGNORE` + conditional `UPDATE`).
+2. **P4-C2 — Uncaught `main()` startup storage/asset exception bricks app on launch screen (`@ui_craft`, `lib/main.dart:28–39`)**
+   - `await storage.loadProgress()` (and `loadFromAssets()`) runs unguarded before `runApp()`. Any SQLite open/corruption/migration failure or platform storage error prevents `runApp()` from ever executing, leaving the app frozen on the native splash.
+   - **Fix:** Wrap `storage.loadProgress()` in `try/catch` with a bounded timeout (e.g., 10s). On failure, fall back cleanly to an isolated temporary `InMemoryStorageService` (never overwriting the unreadable on-disk DB file!) or present a calm recovery view with Retry so `runApp()` always launches.
+
+#### HIGH
+3. **P4-H1 — Transient `SharedPreferences` error permanently disables v1 migration + pre-migration `_db` cache & cross-instance race (`@architect`, `lib/services/sqlite_storage_service.dart:99–100, 136–157, 210–215`, `lib/services/storage_service.dart:83–91`)**
+   - `readLegacyV1FromPrefs()` catches read errors and returns `null`; `_runOneTimeLegacyMigrationIfNeeded()` treats `null` as "no legacy data" and permanently commits `migrated_from_prefs = 1`, stranding v1 users. Furthermore, `_db = db` is cached before migration completes and `migrated_from_prefs` is checked outside the transaction.
+   - **Fix:** Distinguish "no legacy keys" from read failure (let read errors propagate so `migrated_from_prefs` stays `0` and retries on next open), recheck `migrated_from_prefs` inside the transaction before applying legacy data, and cache `_db = db` only after migration succeeds (closing `db` on failure).
+4. **P4-H2 — `GameController` silently reports failed saves/flushes as successful (`@architect`, `lib/engine/game_controller.dart:288–296, 1209–1260`)**
+   - `_saveRequested = false` is cleared before `await _storage.saveProgress(snapshot)`, and caught errors complete `_saveIdleCompleter` normally so `persistInProgressNow()` reports success even when the final lifecycle write failed.
+   - **Fix:** Track dirty/unsaved state with bounded retry on write failure and have `persistInProgressNow()` return `Future<bool>` (`true` iff persisted).
+5. **P4-H3 — Web `SharedPreferencesStorageService` partial-migration data loss & read/write queue race (`@architect`, `lib/services/storage_service.dart:116–161, 271–310`)**
+   - Presence of any single `nokto_v2_*` key skips legacy v1 fallback; `saveProgress()` writes 8 non-atomic keys; `loadProgress()` bypasses `_writeTail`, allowing reads to observe mid-write states.
+   - **Fix:** Serialize `loadProgress()`, `saveProgress()`, and `clear()` on one queue, and persist v2 atomically in a single JSON key (`nokto_progress_v2`) while keeping backward-compatible read fallback for split v2 keys and legacy v1 keys.
+6. **P4-H4 — Level 500 Grandmaster Finale triggers even when earlier levels are incomplete (`@ui_craft`, `lib/widgets/victory_overlay.dart:33–40`)**
+   - `isGrandmasterFinale = controller.isFinalLevel` shows `"500/500 Ustalık Tamamlandı!"` even if earlier levels are uncompleted (e.g., after sparse v1 migration).
+   - **Fix:** Gate `"500/500 Ustalık Tamamlandı!"` on `controller.isFinalLevel && controller.progress.completedCountInRange(controller.totalLevels) == controller.totalLevels`. If Level 500 is completed with earlier levels remaining, keep the `Bölümler` CTA and display a non-500/500 Level 500 completion headline.
+
+#### MEDIUM
+7. **P4-M1 — Negative SQLite metrics stick permanently & unprimed `saveProgress` bumps `play_count` (`@architect`, `lib/services/sqlite_storage_service.dart:372–402`)**
+   - `MIN(best_time_seconds, excluded.best_time_seconds)` preserves corrupt negative rows (`MIN(-1, 5) == -1`), and calling `saveProgress()` before `loadProgress()` increments `play_count` for all existing completed levels.
+   - **Fix:** When replacing the UPSERT (P4-C1), repair `< 0` values on update (`existing < 0 ? incoming : min(existing, incoming)`) and increment `play_count` only when a row actually transitions or records a genuine new completion (not on repeated snapshot writes or first insert).
+8. **P4-M2 — 1-cell mid-level elapsed time & hints lost on reboot (`@architect`, `lib/engine/game_controller.dart:402–415, 1029–1055`)**
+   - `_updateInProgressState()` discards `inProgress` whenever `_path.length <= 1`, and `_isValidRestorableInProgress()` rejects 1-cell paths, so 30s + 1 hint spent at cell 1 are lost on force-close/reboot.
+   - **Fix:** Persist `inProgress` when `_path.length > 1 || elapsedSeconds > 0 || _hintsUsed > 0` and allow restoring 1-cell snapshots with valid start cell and positive `elapsedSeconds` or `hintsUsed`.
+9. **P4-M3 — Post-hydration `loadProgress()` can clobber active gameplay (`@architect`, `lib/engine/game_controller.dart:174–265`)**
+   - Calling `loadProgress()` after `_hasHydrated == true` (e.g., when constructed with `initialProgress`) bypasses `_preHydration*` tracking and overwrites newer local mutations.
+   - **Fix:** Early-return in `loadProgress()` when `_hasHydrated` is already `true` (unless an explicit merge/force flow waits for pending saves and merges safely).
+10. **P4-M4 — `SagaLevelRepository.fromJsonString` lacks structural & palette bounds validation (`@architect`, `lib/levels/saga_level_repository.dart:42–79`)**
+    - Validates contiguous `levelNumber` only, without checking `level.isValidStructure`, `rows == cols`, `rows <= 7`, `maxNumber <= 16`, or `difficulty in 1..100`.
+    - **Fix:** Assert those invariants during `fromJsonString` parsing so malformed datasets fail fast. *(Optional bonus: verified-unique fast path in `HintEngine` for O(n) bundled hints.)*
+11. **P4-M5 — Stale Endless Mode bullets in `PRIVACY_POLICY.html` & Flutter `stable` `withOpacity` CI lint trap (`@architect`, `docs/PRIVACY_POLICY.html:145–150, 179–184`, `codemagic.yaml:53, 130, 77, 155`)**
+    - `docs/PRIVACY_POLICY.html` still lists `Sonsuz Mod tamamlanma sayacı` / `Endless Mode completion count` and omits local on-device SQLite (`nokto.db`).
+    - `codemagic.yaml` uses `flutter: stable` (Flutter 3.27+ deprecates `Color.withOpacity()` as info lint, which `flutter analyze` fails on by default!), while local SDK is Flutter 3.24.0 (pre-`Color.withValues`). Also `FLOOR_BUILD` defaults to `1` instead of `4` (`1.1.0+4`).
+    - **Fix:** Update `docs/PRIVACY_POLICY.html` (remove Endless Mode bullets, add local SQLite `nokto.db` wording); in `codemagic.yaml`, use `flutter analyze --no-fatal-infos` (keeping `withOpacity` compatible with local 3.24.0) and bump fallback floor to `${PROJECT_BUILD_NUMBER:-4}`.
+12. **P4-M6 — `LevelPickerSheet` resets active puzzle on current-level tap & missing vertical/dynamic scroll (`@ui_craft`, `lib/widgets/level_picker_sheet.dart:31, 47–123, 409–453`, `lib/screens/game_screen.dart:348–353`)**
+    - Tapping the currently active unfinished level calls `_controller.loadLevel(levelNumber)`, wiping the active path and timer instead of resuming.
+    - `"Kaldığım Yer"` switches tabs only and never scrolls the 50-level vertical `GridView` to reveal the current tile; chapter tabs use a hardcoded `86.0px` width offset that drifts under `1.5x–2.0x` text scaling.
+    - **Fix:** In `game_screen.dart` (or `LevelPickerSheet`), if `levelNumber == _controller.currentLevelNumber && !_controller.isCompleted`, close the sheet and resume without calling `loadLevel()`. Attach a vertical `ScrollController` to the 50-level `GridView` to scroll the current level tile into view on open / `"Kaldığım Yer"`, and use `Scrollable.ensureVisible` (per-tab `GlobalKey`s) for chapter tabs.
+13. **P4-M7 — Numeral `fitScale` quadratic double-scaling, checkpoint `10` vs `16` similarity, & narrow 320px HUD (`@ui_craft`, `lib/widgets/puzzle_board.dart:1545–1551`, `lib/theme/dots_tokens.dart:118–153`, `lib/widgets/top_hud.dart:118–140`)**
+    - `puzzle_board.dart:1545` computes `maxAllowedWidth = faceRect.width * 0.78` (already multiplied by animated `scale`), making `finalScale = scale * fitScale` scale quadratically during animations when a 2-digit numeral fits tightly. Fix: use `baseTileSize * 0.78`.
+    - `dots_tokens.dart` checkpoint `10` (`#3B59A8`) and `16` (`#465BA8`) are nearly identical (CIELAB ΔE = 2.41). Give checkpoint `16` a distinct hue (e.g., deep plum-indigo or warm slate/bronze-navy) so 16-dot `7×7` boards are unmistakable.
+    - `top_hud.dart`: auto-stack when available width `< 310px` so `SEVİYE 500` never truncates on 320px phones.
+
+#### LOW (Informational)
+14. **P4-L1 — Generator `--verify` reporting guards (`scripts/generate_500_levels.py:1221–1306`)**: Guard missing `cp` key and empty `turns_l`/`nodes_l` before `min()`/`statistics.mean()` in `--verify` output.
+
+### Phase 4 Re-Verification (`59447a7`, `6d09029`, `6aa3851` — PASSED)
+- Verified every commit line-by-line across SQLite persistence, Web fallback storage, `GameController`, `SagaLevelRepository`, startup bootstrap, `VictoryOverlay`, `LevelPickerSheet`, `PuzzleBoard`, `DotsTopHud`, palette, privacy policy, and Codemagic CI:
+  - **`59447a7` (`@architect`)**: Fixed P4-C1 (replaced SQLite 3.24+ `ON CONFLICT(...) DO UPDATE` with universal SQLite 3.8+ transactional `_upsertLevelRecord` for Android API 21–36 & iOS 12–26; 0 `DO UPDATE` clauses in `lib/`), P4-H1 (propagates prefs errors so transient failures never disable migration, caches `_db` only after migration succeeds, closes `db` on error, rechecks `migrated_from_prefs` inside txn), P4-H2 (`persistInProgressNow()` returns `Future<bool>` with dirty tracking & failure retry), P4-H3 (FIFO queue serializing Web load/save/clear + single atomic `nokto_progress_v2` JSON key with split-v2 + v1 merge fallback), P4-M1 (repairs `< 0` DB metrics before `min()` and avoids spurious unprimed `play_count` bumps), P4-M2/M3 (persists/restores 1-cell `inProgress` with elapsed time or hints; guards post-hydration `loadProgress()`), P4-M4 (`SagaLevelRepository.fromJsonString` enforces `rows == cols`, `2..7`, `maxNumber 2..16`, `difficulty 1..100`, `isValidStructure`), P4-M5 (removed Endless Mode copy from `docs/PRIVACY_POLICY.html`, documented on-device SQLite `nokto.db` + mid-puzzle resume; switched both `codemagic.yaml` workflows to `flutter analyze --no-fatal-infos` and `${PROJECT_BUILD_NUMBER:-4}`).
+  - **`6d09029` & `6aa3851` (`@ui_craft`)**: Fixed P4-C2 (`bootstrapStartupStorage` in `lib/main.dart` wraps `storage.loadProgress().timeout(10s)` in `try/catch`, detaches `unawaited(primaryStorage.close())` on `TimeoutException` to avoid deadlocking behind a hung SQLite `_opTail`, bounds non-timeout `close()` to 1s, and falls back to an isolated `InMemoryStorageService` without overwriting unreadable disk data), P4-H4 (Level 500 `"500/500 Ustalık Tamamlandı!"` gated strictly on `completedCountInRange(totalLevels) == totalLevels`, with dedicated incomplete-earlier-levels Level 500 copy + `Bölümler` CTA), P4-M6 (tapping active unfinished level in `LevelPickerSheet` closes & resumes without reset; vertical `ScrollController` scrolls active tile into view on open & `"Kaldığım Yer"`; `Scrollable.ensureVisible` per-tab `GlobalKey`s handle `1.0x–2.0x` text scale; `#65` Turkish grammar `'Önce $unlockLevel. seviyeyi tamamla'`), P4-M7 (`maxAllowedWidth = baseTileSize * 0.78` eliminates quadratic double-scaling; checkpoint `16` updated to distinct `#8C5628` chestnut bronze with 6.04:1 contrast; `DotsTopHud` auto-stacks below `310px` with matching `286px` portrait chrome reserve).
+- **`flutter analyze`**: **No issues found!**
+- **`flutter test`**: **54/54 passed!** (44 engine + 10 widget/UI regression tests, including hung-storage timeout deadlock, transient migration error retry, negative DB stat repair, active-level picker resume, Level 500 incomplete gate, and `320×568` HUD stacking)
+- **`flutter build web --no-tree-shake-icons`**: Built cleanly (`build/web`).
+
+
+
 
 
 
