@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dots/audio/sound_engine.dart';
@@ -827,7 +828,7 @@ void main() {
   testWidgets(
     'Phase 4 regressions: startup fallback, active-level picker resume, Level 500 incomplete gate, and 320px HUD stacking',
     (WidgetTester tester) async {
-      // 1. P4-C2: bootstrapStartupStorage isolates throwing storage without crashing
+      // 1. P4-C2: bootstrapStartupStorage isolates throwing AND hung storage without deadlock
       final _FailingStorageService failingStorage = _FailingStorageService();
       final StartupStorageBootstrap bootstrap = await bootstrapStartupStorage(
         failingStorage,
@@ -836,6 +837,19 @@ void main() {
       expect(bootstrap.usedFallbackStorage, isTrue);
       expect(bootstrap.storage, isA<InMemoryStorageService>());
       expect(failingStorage.closeCalled, isTrue);
+
+      final _HungStorageService hungStorage = _HungStorageService();
+      final StartupStorageBootstrap? hungBootstrap = await tester.runAsync(
+        () => bootstrapStartupStorage(
+          hungStorage,
+          timeout: const Duration(milliseconds: 30),
+        ),
+      );
+      expect(hungBootstrap, isNotNull);
+      expect(hungBootstrap!.usedFallbackStorage, isTrue);
+      expect(hungBootstrap.storage, isA<InMemoryStorageService>());
+      expect(hungStorage.closeInvoked, isTrue);
+      hungStorage.release();
 
       // 2. P4-M6: Tapping currently active level in LevelPickerSheet preserves path & resumes timer
       const Size standardSize = Size(430, 860);
@@ -964,5 +978,36 @@ class _FailingStorageService implements StorageService {
   @override
   Future<void> close() async {
     closeCalled = true;
+  }
+}
+
+/// Simulates a hung SQLite operation whose queued `close()` cannot complete
+/// until the hung `loadProgress()` resolves.
+class _HungStorageService implements StorageService {
+  final Completer<void> _hang = Completer<void>();
+  bool closeInvoked = false;
+
+  void release() {
+    if (!_hang.isCompleted) {
+      _hang.complete();
+    }
+  }
+
+  @override
+  Future<LevelProgress> loadProgress() async {
+    await _hang.future;
+    return LevelProgress();
+  }
+
+  @override
+  Future<void> saveProgress(LevelProgress progress) async {}
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<void> close() async {
+    closeInvoked = true;
+    await _hang.future;
   }
 }

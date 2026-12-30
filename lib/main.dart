@@ -42,9 +42,17 @@ Future<StartupStorageBootstrap> bootstrapStartupStorage(
       initialProgress: loaded,
       usedFallbackStorage: false,
     );
+  } on TimeoutException {
+    // Never block startup awaiting close() behind a hung I/O queue.
+    unawaited(primaryStorage.close().catchError((Object _) {}));
+    return StartupStorageBootstrap(
+      storage: InMemoryStorageService(),
+      initialProgress: LevelProgress(),
+      usedFallbackStorage: true,
+    );
   } catch (_) {
     try {
-      await primaryStorage.close();
+      await primaryStorage.close().timeout(const Duration(seconds: 1));
     } catch (_) {
       // Ignore secondary cleanup errors on a failing storage handle.
     }
