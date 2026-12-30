@@ -1549,7 +1549,9 @@ class _PuzzleBoardPainter extends CustomPainter {
       final double baseFontSize =
           (cellSize * fontRatio * twoDigitFactor).clamp(13.0, 46.0);
       final TextPainter textPainter = getNumeralPainter(number, baseFontSize);
-      final double maxAllowedWidth = faceRect.width * 0.78;
+      // Compare unscaled TextPainter width against unscaled baseTileSize so
+      // animated pop/wave `scale` is applied once cleanly without double-scaling.
+      final double maxAllowedWidth = baseTileSize * 0.78;
       final double fitScale = textPainter.width > maxAllowedWidth &&
               textPainter.width > 0
           ? maxAllowedWidth / textPainter.width

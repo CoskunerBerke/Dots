@@ -460,7 +460,8 @@ void main() {
         find.byKey(const ValueKey<String>('picker_locked_toast')),
         findsOneWidget,
       );
-      expect(find.text(DotsCopy.levelLockedToast(15)), findsOneWidget);
+      expect(DotsCopy.levelLockedToast(2), 'Önce 2. seviyeyi tamamla');
+      expect(find.text('Önce 15. seviyeyi tamamla'), findsOneWidget);
       expect(controller.currentLevelNumber, 12);
 
       // Jump back to active chapter (1–50) via "Kaldığım Yer"
@@ -822,4 +823,146 @@ void main() {
       await lazySound.dispose();
     },
   );
+
+  testWidgets(
+    'Phase 4 regressions: startup fallback, active-level picker resume, Level 500 incomplete gate, and 320px HUD stacking',
+    (WidgetTester tester) async {
+      // 1. P4-C2: bootstrapStartupStorage isolates throwing storage without crashing
+      final _FailingStorageService failingStorage = _FailingStorageService();
+      final StartupStorageBootstrap bootstrap = await bootstrapStartupStorage(
+        failingStorage,
+        timeout: const Duration(milliseconds: 50),
+      );
+      expect(bootstrap.usedFallbackStorage, isTrue);
+      expect(bootstrap.storage, isA<InMemoryStorageService>());
+      expect(failingStorage.closeCalled, isTrue);
+
+      // 2. P4-M6: Tapping currently active level in LevelPickerSheet preserves path & resumes timer
+      const Size standardSize = Size(430, 860);
+      tester.view.physicalSize = standardSize;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final LevelProgress p47 = LevelProgress(
+        currentLevel: 47,
+        highestUnlockedLevel: 47,
+        completedLevels: <int>{for (var i = 1; i <= 46; i++) i},
+      );
+      final GameController activeCtrl = GameController(
+        repository: repo,
+        storage: InMemoryStorageService(p47),
+        initialProgress: p47,
+        autoStartTimer: true,
+      );
+      final SoundEngine activeSound = SoundEngine(enableAudio: false);
+
+      await tester.pumpWidget(
+        buildTestableApp(
+          controller: activeCtrl,
+          soundEngine: activeSound,
+          surfaceSize: standardSize,
+        ),
+      );
+      await tester.pump();
+
+      // Advance 2 cells on Level 47 so path length == 3
+      activeCtrl.tapCell(activeCtrl.level.canonicalSolution[1]);
+      activeCtrl.tapCell(activeCtrl.level.canonicalSolution[2]);
+      await tester.pump();
+      expect(activeCtrl.path.length, 3);
+
+      // Open LevelPickerSheet (auto-scrolls active tile 47 into view!) and tap tile 47
+      await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final Finder activeCard =
+          find.byKey(const ValueKey<String>('level_card_47'));
+      await tester.ensureVisible(activeCard);
+      await tester.tap(activeCard);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // Path and running timer MUST remain intact!
+      expect(activeCtrl.currentLevelNumber, 47);
+      expect(activeCtrl.path.length, 3);
+      expect(activeCtrl.isTimerRunning, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      activeCtrl.dispose();
+      await activeSound.dispose();
+
+      // 3. P4-H4: Completing Level 500 with earlier levels incomplete does NOT show 500/500 Grandmaster claim
+      final LevelProgress incompleteL500 = LevelProgress(
+        currentLevel: 500,
+        highestUnlockedLevel: 500,
+        completedLevels: const <int>{1, 2},
+      );
+      final GameController l500Ctrl = GameController(
+        repository: repo,
+        storage: InMemoryStorageService(incompleteL500),
+        initialProgress: incompleteL500,
+        autoStartTimer: false,
+      );
+      final SoundEngine l500Sound = SoundEngine(enableAudio: false);
+
+      // Also verify P4-M7: ultra-narrow 320x568 auto-stacks HUD so SEVİYE 500 never truncates
+      const Size narrowSize = Size(320, 568);
+      tester.view.physicalSize = narrowSize;
+      await tester.pumpWidget(
+        buildTestableApp(
+          controller: l500Ctrl,
+          soundEngine: l500Sound,
+          surfaceSize: narrowSize,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('SEVİYE 500'), findsOneWidget);
+      final Rect narrowPillRect =
+          tester.getRect(find.byKey(const ValueKey<String>('hud_level_pill')));
+      expect(narrowPillRect.width, greaterThanOrEqualTo(110.0));
+      expect(tester.takeException(), isNull);
+
+      final List<GridCoord> sol = l500Ctrl.level.canonicalSolution;
+      for (var i = 1; i < sol.length; i++) {
+        l500Ctrl.tapCell(sol[i]);
+      }
+      await tester
+          .pump(DotsMotion.winModalDelay + const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 420));
+
+      expect(find.text(DotsCopy.grandmasterHeadline), findsNothing);
+      expect(find.text(DotsCopy.finalLevelHeadline), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('victory_levels_btn')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      l500Ctrl.dispose();
+      await l500Sound.dispose();
+    },
+  );
+}
+
+class _FailingStorageService implements StorageService {
+  bool closeCalled = false;
+
+  @override
+  Future<LevelProgress> loadProgress() async {
+    throw StateError('Simulated SQLite disk error');
+  }
+
+  @override
+  Future<void> saveProgress(LevelProgress progress) async {}
+
+  @override
+  Future<void> clear() async {}
+
+  @override
+  Future<void> close() async {
+    closeCalled = true;
+  }
 }

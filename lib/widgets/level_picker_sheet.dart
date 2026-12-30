@@ -10,8 +10,9 @@ import '../theme/dots_theme.dart';
 import '../theme/dots_tokens.dart';
 
 /// Clean, fast 500-level Saga picker grouped into 50-level chapter tabs
-/// (`1–50`, `51–100`, ..., `451–500`) with instant jump back to active level,
-/// crisp 5-column tactile tiles, and calm locked-level guidance.
+/// (`1–50`, `51–100`, ..., `451–500`) with dynamic `Scrollable.ensureVisible`
+/// tab scrolling, vertical active-tile scroll-to-view, instant jump back to
+/// active level, crisp 5-column tactile tiles, and calm locked-level guidance.
 class LevelPickerSheet extends StatefulWidget {
   const LevelPickerSheet({
     super.key,
@@ -28,10 +29,17 @@ class LevelPickerSheet extends StatefulWidget {
 
 class _LevelPickerSheetState extends State<LevelPickerSheet> {
   static const int _chapterSize = 50;
-  static const double _chapterChipWidth = 86.0;
+  static const double _gridHorizontalPadding = 20.0;
+  static const double _gridSpacing = 9.0;
+  static const double _gridAspectRatio = 0.98;
 
   final ScrollController _chapterScrollController = ScrollController();
+  final ScrollController _gridScrollController = ScrollController();
+  late final List<GlobalKey> _chapterKeys;
+
   late int _selectedChapter;
+  int _lastCrossAxisCount = 5;
+  double _lastGridWidth = 360.0;
   bool _hasSelected = false;
   String? _lockedHintText;
   Timer? _lockedHintTimer;
@@ -50,9 +58,14 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
   @override
   void initState() {
     super.initState();
+    _chapterKeys = List<GlobalKey>.generate(
+      _chapterCount,
+      (_) => GlobalKey(),
+    );
     _selectedChapter = _currentChapter;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollChapterTabIntoView(_selectedChapter, animate: false);
+      _scrollActiveTileIntoView(animate: false);
     });
   }
 
@@ -60,24 +73,64 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
   void dispose() {
     _lockedHintTimer?.cancel();
     _chapterScrollController.dispose();
+    _gridScrollController.dispose();
     super.dispose();
   }
 
   void _scrollChapterTabIntoView(int chapterIndex, {required bool animate}) {
-    if (!mounted || !_chapterScrollController.hasClients) return;
-    final ScrollPosition pos = _chapterScrollController.position;
-    final double target =
-        (chapterIndex * _chapterChipWidth - 40.0).clamp(0.0, pos.maxScrollExtent);
+    if (!mounted ||
+        chapterIndex < 0 ||
+        chapterIndex >= _chapterKeys.length) {
+      return;
+    }
+    final BuildContext? tabContext = _chapterKeys[chapterIndex].currentContext;
+    if (tabContext == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        tabContext,
+        alignment: 0.5,
+        duration: animate ? const Duration(milliseconds: 240) : Duration.zero,
+        curve: DotsMotion.calmOut,
+      ),
+    );
+  }
+
+  void _scrollActiveTileIntoView({required bool animate}) {
+    if (!mounted || !_gridScrollController.hasClients) return;
+    final ScrollPosition pos = _gridScrollController.position;
+    if (_selectedChapter != _currentChapter) {
+      if (pos.pixels > 0) {
+        _gridScrollController.jumpTo(0.0);
+      }
+      return;
+    }
+
+    final int rangeStart = _selectedChapter * _chapterSize + 1;
+    final int localIndex =
+        (widget.controller.currentLevelNumber - rangeStart).clamp(0, _chapterSize - 1);
+    final int cols = math.max(1, _lastCrossAxisCount);
+    final int row = localIndex ~/ cols;
+    final double usableW =
+        math.max(120.0, _lastGridWidth - _gridHorizontalPadding * 2);
+    final double tileWidth = (usableW - _gridSpacing * (cols - 1)) / cols;
+    final double tileHeight = tileWidth / _gridAspectRatio;
+    final double rowExtent = tileHeight + _gridSpacing;
+
+    final double tileTop = row * rowExtent;
+    final double viewportH = pos.viewportDimension;
+    final double centeredTarget =
+        (tileTop - (viewportH - tileHeight) * 0.42).clamp(0.0, pos.maxScrollExtent);
+
     if (animate) {
       unawaited(
-        _chapterScrollController.animateTo(
-          target,
+        _gridScrollController.animateTo(
+          centeredTarget,
           duration: const Duration(milliseconds: 240),
           curve: DotsMotion.calmOut,
         ),
       );
     } else {
-      _chapterScrollController.jumpTo(target);
+      _gridScrollController.jumpTo(centeredTarget);
     }
   }
 
@@ -87,7 +140,10 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
       _selectedChapter = chapterIndex;
       _lockedHintText = null;
     });
-    _scrollChapterTabIntoView(chapterIndex, animate: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollChapterTabIntoView(chapterIndex, animate: true);
+      _scrollActiveTileIntoView(animate: false);
+    });
   }
 
   void _jumpToCurrentLevelChapter() {
@@ -96,7 +152,10 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
       _selectedChapter = targetChapter;
       _lockedHintText = null;
     });
-    _scrollChapterTabIntoView(targetChapter, animate: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollChapterTabIntoView(targetChapter, animate: true);
+      _scrollActiveTileIntoView(animate: true);
+    });
   }
 
   void _handleLevelTap(int levelNumber, {required bool isUnlocked}) {
@@ -149,7 +208,7 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Pinned drag handle & header
+            // Pinned drag handle & clean 2-slot header
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Column(
@@ -213,88 +272,25 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
               ),
             ),
 
-            // Horizontal scrollable 50-level chapter tabs (1–50 .. 451–500)
+            // Horizontal 50-level chapter tabs (`1–50`..`451–500`) mounted eagerly
+            // inside SingleChildScrollView so Scrollable.ensureVisible works at
+            // every text scale (1.0x–2.0x) without hardcoded pixel widths.
             if (_chapterCount > 1)
-              SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  controller: _chapterScrollController,
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: _chapterCount,
-                  separatorBuilder: (_, __) => const SizedBox(width: 7),
-                  itemBuilder: (BuildContext context, int idx) {
-                    final int start = idx * _chapterSize + 1;
-                    final int end =
-                        math.min(totalLevels, start + _chapterSize - 1);
-                    final bool isSelected = idx == _selectedChapter;
-                    final bool hasUnlocked = start <= highestUnlocked;
-                    final bool isCurrentRange = idx == _currentChapter;
-
-                    return Semantics(
-                      button: true,
-                      selected: isSelected,
-                      label: '$start ile $end arası bölümler',
-                      child: GestureDetector(
-                        key: ValueKey<String>('chapter_tab_$idx'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _selectChapter(idx),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? DotsColors.inkPrimary
-                                : (hasUnlocked
-                                    ? DotsColors.pillSurface
-                                    : DotsColors.lockedTileFace),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: isSelected
-                                  ? DotsColors.inkPrimary
-                                  : (isCurrentRange
-                                      ? DotsColors.primaryCtaFace
-                                      : DotsColors.pillBorder),
-                              width: isCurrentRange && !isSelected ? 1.6 : 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                '$start–$end',
-                                style: DotsTypography.tabular(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: isSelected
-                                      ? DotsColors.canvasWarm
-                                      : (hasUnlocked
-                                          ? DotsColors.inkPrimary
-                                          : DotsColors.inkMuted),
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                              if (isCurrentRange && !isSelected) ...<Widget>[
-                                const SizedBox(width: 5),
-                                Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: const BoxDecoration(
-                                    color: DotsColors.primaryCtaFace,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
+              SingleChildScrollView(
+                controller: _chapterScrollController,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                child: Row(
+                  children: <Widget>[
+                    for (var idx = 0; idx < _chapterCount; idx++) ...<Widget>[
+                      if (idx > 0) const SizedBox(width: 7),
+                      _buildChapterTab(
+                        idx: idx,
+                        totalLevels: totalLevels,
+                        highestUnlocked: highestUnlocked,
                       ),
-                    );
-                  },
+                    ],
+                  ],
                 ),
               ),
 
@@ -418,15 +414,23 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
                       (gridConstraints.maxWidth < 330 || scaledFont > 18.0)
                           ? 4
                           : 5;
+                  _lastCrossAxisCount = crossAxisCount;
+                  _lastGridWidth = gridConstraints.maxWidth;
 
                   return GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(20, 2, 20, 22),
+                    controller: _gridScrollController,
+                    padding: const EdgeInsets.fromLTRB(
+                      _gridHorizontalPadding,
+                      2,
+                      _gridHorizontalPadding,
+                      22,
+                    ),
                     itemCount: chapterLevels.length,
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: crossAxisCount,
-                      mainAxisSpacing: 9,
-                      crossAxisSpacing: 9,
-                      childAspectRatio: 0.98,
+                      mainAxisSpacing: _gridSpacing,
+                      crossAxisSpacing: _gridSpacing,
+                      childAspectRatio: _gridAspectRatio,
                     ),
                     itemBuilder: (BuildContext context, int idx) {
                       final PuzzleLevel level = chapterLevels[idx];
@@ -455,6 +459,85 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChapterTab({
+    required int idx,
+    required int totalLevels,
+    required int highestUnlocked,
+  }) {
+    final int start = idx * _chapterSize + 1;
+    final int end = math.min(totalLevels, start + _chapterSize - 1);
+    final bool isSelected = idx == _selectedChapter;
+    final bool hasUnlocked = start <= highestUnlocked;
+    final bool isCurrentRange = idx == _currentChapter;
+
+    return KeyedSubtree(
+      key: _chapterKeys[idx],
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '$start ile $end arası bölümler',
+        child: GestureDetector(
+          key: ValueKey<String>('chapter_tab_$idx'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _selectChapter(idx),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 13,
+              vertical: 7,
+            ),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? DotsColors.inkPrimary
+                  : (hasUnlocked
+                      ? DotsColors.pillSurface
+                      : DotsColors.lockedTileFace),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isSelected
+                    ? DotsColors.inkPrimary
+                    : (isCurrentRange
+                        ? DotsColors.primaryCtaFace
+                        : DotsColors.pillBorder),
+                width: isCurrentRange && !isSelected ? 1.6 : 1.2,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '$start–$end',
+                  style: DotsTypography.tabular(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: isSelected
+                        ? DotsColors.canvasWarm
+                        : (hasUnlocked
+                            ? DotsColors.inkPrimary
+                            : DotsColors.inkMuted),
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                if (isCurrentRange && !isSelected) ...<Widget>[
+                  const SizedBox(width: 5),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: DotsColors.primaryCtaFace,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

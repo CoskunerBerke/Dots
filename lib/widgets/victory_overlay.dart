@@ -31,13 +31,19 @@ class VictoryOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PuzzleLevel level = controller.level;
-    final bool isGrandmasterFinale = controller.isFinalLevel;
+    final bool isFinalLevel = controller.isFinalLevel;
+    final bool allLevelsCompleted =
+        controller.progress.completedCountInRange(controller.totalLevels) ==
+            controller.totalLevels;
+    final bool isGrandmasterFinale = isFinalLevel && allLevelsCompleted;
 
     final int headlineSeed =
         level.levelNumber + controller.progress.completedCount;
     final String headline = isGrandmasterFinale
         ? DotsCopy.grandmasterHeadline
-        : DotsCopy.victoryHeadline(headlineSeed);
+        : (isFinalLevel
+            ? DotsCopy.finalLevelHeadline
+            : DotsCopy.victoryHeadline(headlineSeed));
 
     final String subtitle =
         'Seviye ${level.levelNumber} · ${level.rows}×${level.cols}';
@@ -48,7 +54,7 @@ class VictoryOverlay extends StatelessWidget {
     final Size viewport = MediaQuery.sizeOf(context);
     final bool compact = viewport.height < 440;
 
-    final Widget primaryButton = isGrandmasterFinale
+    final Widget primaryButton = isFinalLevel
         ? TactileKeycapButton(
             key: const ValueKey<String>('victory_levels_btn'),
             height: compact ? 44 : 52,
@@ -241,7 +247,7 @@ class VictoryOverlay extends StatelessWidget {
                   headline,
                   textAlign: TextAlign.center,
                   style: DotsTypography.display(
-                    fontSize: isGrandmasterFinale
+                    fontSize: isFinalLevel
                         ? (compact ? 21 : 26)
                         : (compact ? 24 : 30),
                     color: DotsColors.inkPrimary,
@@ -297,11 +303,17 @@ class VictoryOverlay extends StatelessWidget {
                   ),
                 ],
 
-                if (isGrandmasterFinale) ...<Widget>[
+                if (isFinalLevel) ...<Widget>[
                   SizedBox(height: compact ? 6 : 10),
                   Text(
-                    DotsCopy.grandmasterSubtext,
-                    key: const ValueKey<String>('victory_grandmaster_subtext'),
+                    isGrandmasterFinale
+                        ? DotsCopy.grandmasterSubtext
+                        : DotsCopy.finalLevelIncompleteSubtext,
+                    key: ValueKey<String>(
+                      isGrandmasterFinale
+                          ? 'victory_grandmaster_subtext'
+                          : 'victory_final_incomplete_subtext',
+                    ),
                     textAlign: TextAlign.center,
                     style: DotsTypography.body(
                       fontSize: compact ? 12 : 13,

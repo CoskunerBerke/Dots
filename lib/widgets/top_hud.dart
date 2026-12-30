@@ -112,46 +112,51 @@ class DotsTopHud extends StatelessWidget {
       onTap: onToggleHaptics,
     );
 
-    // Compact landscape right-column layout: full-width untruncated level pill
-    // cleanly stacked above the 4 tactile icon pills.
-    if (stacked) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Center(child: levelPill),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        // Stack on compact landscape right columns OR ultra-narrow (<310px)
+        // portrait screens so `SEVİYE 500` never truncates.
+        final bool shouldStack = stacked || constraints.maxWidth < 310.0;
+        if (shouldStack) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              levelsBtn,
-              const SizedBox(width: 4),
-              helpBtn,
-              const SizedBox(width: 4),
-              soundBtn,
-              const SizedBox(width: 4),
-              hapticsBtn,
+              Center(child: levelPill),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  levelsBtn,
+                  const SizedBox(width: 4),
+                  helpBtn,
+                  const SizedBox(width: 4),
+                  soundBtn,
+                  const SizedBox(width: 4),
+                  hapticsBtn,
+                ],
+              ),
             ],
-          ),
-        ],
-      );
-    }
+          );
+        }
 
-    return Row(
-      children: <Widget>[
-        // Symmetric 2-icon left cluster so SEVİYE N sits mathematically centered
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[levelsBtn, helpBtn],
-        ),
-        const SizedBox(width: 4),
-        Expanded(child: Center(child: levelPill)),
-        const SizedBox(width: 4),
-        // Symmetric 2-icon right cluster
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[soundBtn, hapticsBtn],
-        ),
-      ],
+        return Row(
+          children: <Widget>[
+            // Symmetric 2-icon left cluster so SEVİYE N sits mathematically centered
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[levelsBtn, helpBtn],
+            ),
+            const SizedBox(width: 4),
+            Expanded(child: Center(child: levelPill)),
+            const SizedBox(width: 4),
+            // Symmetric 2-icon right cluster
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[soundBtn, hapticsBtn],
+            ),
+          ],
+        );
+      },
     );
   }
 }

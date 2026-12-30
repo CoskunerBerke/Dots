@@ -149,6 +149,9 @@ abstract final class DotsCopy {
   static const String grandmasterHeadline = '500/500 Ustalık Tamamlandı!';
   static const String grandmasterSubtext =
       "Nokto'nun tüm 500 bölümünü başarıyla tamamladın. Muhteşem bir akıştı!";
+  static const String finalLevelHeadline = 'Final Bölümü Tamamlandı!';
+  static const String finalLevelIncompleteSubtext =
+      '500. bölümü çözdün! Kalan bölümleri Bölümler ekranından tamamlayabilirsin.';
 
   static const String soundOnTooltip = 'Ses Açık';
   static const String soundOffTooltip = 'Ses Kapalı';
@@ -169,7 +172,7 @@ abstract final class DotsCopy {
   static String wrongOrderToast(int expected) => 'Önce $expected sayısına git';
 
   static String levelLockedToast(int unlockLevel) =>
-      "Önce Seviye $unlockLevel'i tamamla";
+      'Önce $unlockLevel. seviyeyi tamamla';
 
   static String levelHeaderText(int levelNumber) => 'SEVİYE $levelNumber';
 

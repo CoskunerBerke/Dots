@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +11,50 @@ import 'screens/game_screen.dart';
 import 'services/storage_factory.dart';
 import 'services/storage_service.dart';
 import 'theme/dots_theme.dart';
+
+/// Result of safely bootstrapping persisted progress before [runApp].
+@immutable
+class StartupStorageBootstrap {
+  const StartupStorageBootstrap({
+    required this.storage,
+    required this.initialProgress,
+    required this.usedFallbackStorage,
+  });
+
+  final StorageService storage;
+  final LevelProgress initialProgress;
+  final bool usedFallbackStorage;
+}
+
+/// Safely hydrates persisted progress during app startup with a bounded
+/// timeout. If the underlying database/storage throws or hangs, closes the
+/// failing handle and returns an isolated [InMemoryStorageService] so the app
+/// always boots cleanly WITHOUT overwriting unreadable user data on disk.
+Future<StartupStorageBootstrap> bootstrapStartupStorage(
+  StorageService primaryStorage, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  try {
+    final LevelProgress loaded =
+        await primaryStorage.loadProgress().timeout(timeout);
+    return StartupStorageBootstrap(
+      storage: primaryStorage,
+      initialProgress: loaded,
+      usedFallbackStorage: false,
+    );
+  } catch (_) {
+    try {
+      await primaryStorage.close();
+    } catch (_) {
+      // Ignore secondary cleanup errors on a failing storage handle.
+    }
+    return StartupStorageBootstrap(
+      storage: InMemoryStorageService(),
+      initialProgress: LevelProgress(),
+      usedFallbackStorage: true,
+    );
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,14 +73,14 @@ Future<void> main() async {
   // directly on the player's saved level & mid-level cell with zero flash.
   final SagaLevelRepository repository =
       await SagaLevelRepository.loadFromAssets();
-  final StorageService storage = createDefaultStorageService();
-  final LevelProgress initialProgress = await storage.loadProgress();
+  final StartupStorageBootstrap bootstrap =
+      await bootstrapStartupStorage(createDefaultStorageService());
 
   runApp(
     DotsApp(
       repository: repository,
-      storage: storage,
-      initialProgress: initialProgress,
+      storage: bootstrap.storage,
+      initialProgress: bootstrap.initialProgress,
     ),
   );
 }

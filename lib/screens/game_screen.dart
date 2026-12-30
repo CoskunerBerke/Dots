@@ -348,6 +348,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         return LevelPickerSheet(
           controller: _controller,
           onSelectLevel: (int levelNumber) {
+            if (levelNumber == _controller.currentLevelNumber &&
+                !_controller.isCompleted) {
+              // Keep active puzzle path & elapsed timer intact when tapping current level.
+              return;
+            }
             selectedNewLevel = true;
             _controller.loadLevel(levelNumber);
           },
@@ -496,7 +501,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
-              const double reservedVerticalChrome = 240.0;
+              final bool hudStacks = constraints.maxWidth < 310.0;
+              final double reservedVerticalChrome = hudStacks ? 286.0 : 240.0;
               final double maxBoardH = math.max(
                 170.0,
                 constraints.maxHeight - reservedVerticalChrome,

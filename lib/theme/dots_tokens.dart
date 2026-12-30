@@ -146,10 +146,10 @@ abstract final class DotsColors {
       cellTint: Color(0xFFDFC7C6),
     ), // 15 - Mürdüm Vişne
     CheckpointColorSet(
-      face: Color(0xFF465BA8),
-      lip: Color(0xFF304282),
-      cellTint: Color(0xFFCFCDD1),
-    ), // 16 - Gece İndigo
+      face: Color(0xFF8C5628),
+      lip: Color(0xFF663C18),
+      cellTint: Color(0xFFDFCDC0),
+    ), // 16 - Sıcak Kestane Bronz (6.04:1 WCAG, distinct from #3B59A8)
   ];
 
   /// Alias exposing the full 16-color checkpoint palette.
