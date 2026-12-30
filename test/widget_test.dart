@@ -50,9 +50,13 @@ void main() {
     required SoundEngine soundEngine,
     Size surfaceSize = const Size(393, 852),
     bool showStudioSplash = false,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     return MediaQuery(
-      data: MediaQueryData(size: surfaceSize),
+      data: MediaQueryData(
+        size: surfaceSize,
+        textScaler: textScaler,
+      ),
       child: DotsApp(
         controller: controller,
         soundEngine: soundEngine,
@@ -94,6 +98,7 @@ void main() {
             controller: controller,
             soundEngine: sound,
             surfaceSize: viewport,
+            textScaler: const TextScaler.linear(2.5),
           ),
         );
         await tester.pump();
@@ -628,7 +633,15 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Nokto, hiçbir kişisel verinizi'), findsOneWidget);
+      expect(find.textContaining('nokto.db'), findsOneWidget);
+      expect(find.textContaining('kaldırdığınızda'), findsOneWidget);
       expect(find.textContaining('coskunerberke3@gmail.com'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html',
+        ),
+        findsOneWidget,
+      );
 
       final Finder closePrivacyBtn =
           find.byKey(const ValueKey<String>('privacy_policy_close_btn'));
@@ -1080,6 +1093,149 @@ void main() {
         expect(
           (victoryRect.center.dx - ipadSize.width / 2.0).abs(),
           lessThanOrEqualTo(2.0),
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        await sound.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'iOS Accessibility Large Dynamic Type (2.5x) renders zero overflow on 320x568 and 375x667 across game, modals, and victory',
+    (WidgetTester tester) async {
+      final List<Size> compactSizes = <Size>[
+        const Size(320, 568), // iPhone SE (1st gen)
+        const Size(375, 667), // iPhone SE (2nd/3rd gen)
+      ];
+
+      for (final Size viewport in compactSizes) {
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        tester.platformDispatcher.textScaleFactorTestValue = 2.5;
+        addTearDown(() {
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
+          tester.view.reset();
+        });
+
+        final GameController controller = GameController(
+          repository: repo,
+          storage: InMemoryStorageService(),
+          autoStartTimer: false,
+        );
+        final SoundEngine sound = SoundEngine(enableAudio: false);
+
+        await tester.pumpWidget(
+          buildTestableApp(
+            controller: controller,
+            soundEngine: sound,
+            surfaceSize: viewport,
+            textScaler: const TextScaler.linear(2.5),
+          ),
+        );
+        await tester.pump();
+
+        // Confirm TextScaler.linear(2.5) is truly active inside MaterialApp
+        final BuildContext scaffoldCtx =
+            tester.element(find.byType(Scaffold).first);
+        expect(
+          MediaQuery.textScalerOf(scaffoldCtx).scale(14.0),
+          closeTo(35.0, 0.1),
+        );
+        expect(tester.takeException(), isNull);
+
+        // Trigger active hint toast pill at 2.5x Dynamic Type
+        await tester.tap(find.byKey(const ValueKey<String>('dock_hint_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(tester.takeException(), isNull);
+
+        // Open LevelPickerSheet -> test header, chapter switch, jump chip, locked toast, and tiles
+        await tester.tap(find.byKey(const ValueKey<String>('hud_level_pill')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.takeException(), isNull);
+
+        final Finder chapter1Tab =
+            find.byKey(const ValueKey<String>('chapter_tab_1'));
+        await tester.ensureVisible(chapter1Tab);
+        await tester.tap(chapter1Tab);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const ValueKey<String>('picker_jump_current_btn')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        final Finder lockedCard =
+            find.byKey(const ValueKey<String>('level_card_51'));
+        await tester.ensureVisible(lockedCard);
+        await tester.tap(lockedCard);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.byKey(const ValueKey<String>('picker_locked_toast')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Dismiss LevelPickerSheet cleanly
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.takeException(), isNull);
+
+        // Open HowToPlaySheet -> PrivacyPolicySheet at 2.5x Dynamic Type
+        await tester.tap(find.byKey(const ValueKey<String>('hud_help_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.takeException(), isNull);
+
+        final Finder privacyBtn =
+            find.byKey(const ValueKey<String>('how_to_play_privacy_btn'));
+        await tester.ensureVisible(privacyBtn);
+        await tester.tap(privacyBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.textContaining('nokto.db'), findsOneWidget);
+        expect(find.textContaining('coskunerberke3@gmail.com'), findsOneWidget);
+        expect(
+          find.textContaining(
+            'https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html',
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        final Finder closePrivacyBtn =
+            find.byKey(const ValueKey<String>('privacy_policy_close_btn'));
+        await tester.ensureVisible(closePrivacyBtn);
+        await tester.tap(closePrivacyBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final Finder closeHowToBtn =
+            find.byKey(const ValueKey<String>('how_to_play_close_btn'));
+        await tester.ensureVisible(closeHowToBtn);
+        await tester.tap(closeHowToBtn);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Solve Level 1 -> verify VictoryOverlay with New Record badge at 2.5x
+        final List<GridCoord> sol = controller.level.canonicalSolution;
+        for (var i = 1; i < sol.length; i++) {
+          controller.tapCell(sol[i]);
+        }
+        await tester.pump(
+          DotsMotion.winModalDelay + const Duration(milliseconds: 120),
+        );
+        await tester.pump(const Duration(milliseconds: 420));
+        expect(
+          find.byKey(const ValueKey<String>('victory_overlay_card')),
+          findsOneWidget,
         );
         expect(tester.takeException(), isNull);
 

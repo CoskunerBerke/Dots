@@ -40,49 +40,44 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(22, 12, 22, 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4.5,
-                      decoration: BoxDecoration(
-                        color: DotsColors.boardFrameLip,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: DotsColors.boardFrameLip,
+                    borderRadius: BorderRadius.circular(99),
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                    DotsCopy.privacyPolicyTitle,
-                    key: const ValueKey<String>('privacy_policy_title'),
-                    textAlign: TextAlign.center,
-                    style: DotsTypography.display(
-                      fontSize: 23,
-                      color: DotsColors.inkPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    DotsCopy.studioSignature,
-                    textAlign: TextAlign.center,
-                    style: DotsTypography.body(
-                      fontSize: 12.5,
-                      color: DotsColors.inkMuted,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(22, 4, 22, 22),
+                padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
+                    Text(
+                      DotsCopy.privacyPolicyTitle,
+                      key: const ValueKey<String>('privacy_policy_title'),
+                      textAlign: TextAlign.center,
+                      style: DotsTypography.display(
+                        fontSize: 23,
+                        color: DotsColors.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      DotsCopy.studioSignature,
+                      textAlign: TextAlign.center,
+                      style: DotsTypography.body(
+                        fontSize: 12.5,
+                        color: DotsColors.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     const _PrivacySectionCard(
                       icon: Icons.verified_user_outlined,
                       title: 'Kişisel Veri Toplanmaz',
@@ -94,7 +89,7 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
                       icon: Icons.phonelink_lock_rounded,
                       title: 'Yalnızca Cihaz İçi Kayıt',
                       body:
-                          'Tamamladığınız bölümler, en iyi süreleriniz ile ses ve titreşim tercihleriniz yalnızca cihazınızda yerel olarak saklanır. İşletim sisteminizin yedekleme ayarlarına (iCloud veya Android Otomatik Yedekleme) bağlı olarak cihaz yedeğinize dahil edilebilir.',
+                          'Tamamladığınız bölümler, en iyi süreleriniz ile ses ve titreşim tercihleriniz yalnızca cihazınızdaki yerel SQLite veritabanında (nokto.db) saklanır. Uygulamayı cihazınızdan kaldırdığınızda bu yerel kayıtlar otomatik olarak silinir; işletim sisteminizin yedekleme ayarlarına (iCloud veya Android Otomatik Yedekleme) bağlı olarak cihaz yedeğinize dahil edilebilir.',
                     ),
                     const SizedBox(height: 10),
                     const _PrivacySectionCard(
@@ -108,7 +103,7 @@ class _PrivacyPolicySheetState extends State<PrivacyPolicySheet> {
                       icon: Icons.mail_outline_rounded,
                       title: 'İletişim',
                       body:
-                          'Gizlilikle ilgili sorularınız için bize ulaşabilirsiniz:\n${DotsCopy.supportEmail}',
+                          'Gizlilikle ilgili sorularınız için bize ulaşabilirsiniz:\n${DotsCopy.supportEmail}\n\nTam Gizlilik Politikası:\n${DotsCopy.privacyPolicyUrl}',
                     ),
                     const SizedBox(height: 18),
                     TactileKeycapButton(

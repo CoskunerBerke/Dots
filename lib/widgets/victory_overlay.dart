@@ -66,6 +66,7 @@ class VictoryOverlay extends StatelessWidget {
             borderColor: null,
             onPressed: onOpenLevelPicker,
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
                 Icon(
@@ -74,16 +75,13 @@ class VictoryOverlay extends StatelessWidget {
                   color: Colors.white,
                 ),
                 const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    DotsCopy.levelsTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DotsTypography.body(
-                      fontSize: compact ? 15 : 16.5,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
+                Text(
+                  DotsCopy.levelsTitle,
+                  maxLines: 1,
+                  style: DotsTypography.body(
+                    fontSize: compact ? 15 : 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
                   ),
                 ),
               ],
@@ -99,18 +97,16 @@ class VictoryOverlay extends StatelessWidget {
             borderColor: null,
             onPressed: onNextLevel,
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Flexible(
-                  child: Text(
-                    DotsCopy.nextLevelCta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DotsTypography.body(
-                      fontSize: compact ? 15 : 16.5,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
+                Text(
+                  DotsCopy.nextLevelCta,
+                  maxLines: 1,
+                  style: DotsTypography.body(
+                    fontSize: compact ? 15 : 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -283,24 +279,28 @@ class VictoryOverlay extends StatelessWidget {
                           width: 1.2,
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 14,
-                            color: DotsColors.goldBadgeInk,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            DotsCopy.newRecord,
-                            style: DotsTypography.body(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 14,
                               color: DotsColors.goldBadgeInk,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 5),
+                            Text(
+                              DotsCopy.newRecord,
+                              maxLines: 1,
+                              style: DotsTypography.body(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: DotsColors.goldBadgeInk,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -414,21 +414,29 @@ class _VictoryStatTile extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(
-            label,
-            style: DotsTypography.body(
-              fontSize: compact ? 11 : 11.5,
-              fontWeight: FontWeight.w700,
-              color: DotsColors.inkMuted,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: DotsTypography.body(
+                fontSize: compact ? 11 : 11.5,
+                fontWeight: FontWeight.w700,
+                color: DotsColors.inkMuted,
+              ),
             ),
           ),
           SizedBox(height: compact ? 1 : 3),
-          Text(
-            value,
-            style: DotsTypography.tabular(
-              fontSize: compact ? 15 : 17,
-              fontWeight: FontWeight.w800,
-              color: DotsColors.inkPrimary,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: DotsTypography.tabular(
+                fontSize: compact ? 15 : 17,
+                fontWeight: FontWeight.w800,
+                color: DotsColors.inkPrimary,
+              ),
             ),
           ),
         ],

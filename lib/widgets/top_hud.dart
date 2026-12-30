@@ -38,7 +38,7 @@ class DotsTopHud extends StatelessWidget {
         onTap: onOpenLevelPicker,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: const BoxConstraints(minHeight: 40, maxHeight: 54),
           padding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 7,
@@ -51,27 +51,27 @@ class DotsTopHud extends StatelessWidget {
               width: 1.2,
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(
-                child: Text(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
                   titleText,
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: DotsTypography.levelHeader(
                     fontSize: 14,
                     color: DotsColors.inkPrimary,
                   ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              const Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 18,
-                color: DotsColors.inkSecondary,
-              ),
-            ],
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: DotsColors.inkSecondary,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -114,9 +114,13 @@ class DotsTopHud extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        // Stack on compact landscape right columns OR ultra-narrow (<310px)
-        // portrait screens so `SEVİYE 500` never truncates.
-        final bool shouldStack = stacked || constraints.maxWidth < 310.0;
+        // Stack on compact landscape right columns, ultra-narrow (<310px)
+        // portrait screens, or large Dynamic Type so `SEVİYE 500` never truncates.
+        final double effectiveTextScale =
+            MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
+        final bool shouldStack = stacked ||
+            constraints.maxWidth < 310.0 ||
+            effectiveTextScale > 1.35;
         if (shouldStack) {
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -191,84 +195,114 @@ class BoardStatusStrip extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
           // Docked top-left timer pill matching reference mockup
-          Container(
-            key: const ValueKey<String>('board_timer_pill'),
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 15),
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: DotsColors.pillSurface,
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(14),
-                topRight: Radius.circular(14),
-                bottomLeft: Radius.circular(8),
-                bottomRight: Radius.circular(8),
-              ),
-              border: Border.fromBorderSide(
-                BorderSide(color: DotsColors.pillBorder, width: 1.4),
-              ),
-            ),
-            child: Text(
-              formattedTime,
-              style: DotsTypography.tabular(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: DotsColors.inkPrimary,
+          Flexible(
+            flex: 5,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 46),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  key: const ValueKey<String>('board_timer_pill'),
+                  constraints: const BoxConstraints(minHeight: 34),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 5,
+                  ),
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: DotsColors.pillSurface,
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(14),
+                      topRight: Radius.circular(14),
+                      bottomLeft: Radius.circular(8),
+                      bottomRight: Radius.circular(8),
+                    ),
+                    border: Border.fromBorderSide(
+                      BorderSide(color: DotsColors.pillBorder, width: 1.4),
+                    ),
+                  ),
+                  child: Text(
+                    formattedTime,
+                    maxLines: 1,
+                    style: DotsTypography.tabular(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: DotsColors.inkPrimary,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
 
+          const SizedBox(width: 8),
+
           // Calm top-right cell coverage pill
-          Container(
-            key: const ValueKey<String>('board_progress_pill'),
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            decoration: BoxDecoration(
-              color: DotsColors.pillSurface.withOpacity(0.9),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: DotsColors.pillBorder,
-                width: 1.2,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                SizedBox(
-                  width: 34,
-                  height: 6,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(99),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        const ColoredBox(color: DotsColors.boardFrame),
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: progress,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            decoration: BoxDecoration(
-                              color: accentColor,
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                        ),
-                      ],
+          Flexible(
+            flex: 6,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 46),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Container(
+                  key: const ValueKey<String>('board_progress_pill'),
+                  constraints: const BoxConstraints(minHeight: 30),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DotsColors.pillSurface.withOpacity(0.9),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: DotsColors.pillBorder,
+                      width: 1.2,
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '$filled/$total',
-                  style: DotsTypography.tabular(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: DotsColors.inkSecondary,
-                    letterSpacing: 0.3,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SizedBox(
+                        width: 34,
+                        height: 6,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              const ColoredBox(color: DotsColors.boardFrame),
+                              FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: progress,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  decoration: BoxDecoration(
+                                    color: accentColor,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$filled/$total',
+                        maxLines: 1,
+                        style: DotsTypography.tabular(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: DotsColors.inkSecondary,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ],

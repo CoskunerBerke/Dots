@@ -228,9 +228,12 @@ class _RuleBullet extends StatelessWidget {
             color: colors.face,
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(
-            '$index',
-            style: DotsTypography.tileNumeral(fontSize: 13),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '$index',
+              style: DotsTypography.tileNumeral(fontSize: 13),
+            ),
           ),
         ),
         const SizedBox(width: 10),

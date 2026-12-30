@@ -194,7 +194,10 @@ class _TactileKeycapButtonState extends State<TactileKeycapButton>
                         AnimatedOpacity(
                           duration: const Duration(milliseconds: 160),
                           opacity: _enabled ? 1.0 : 0.42,
-                          child: child,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: child,
+                          ),
                         ),
                       ],
                     ),

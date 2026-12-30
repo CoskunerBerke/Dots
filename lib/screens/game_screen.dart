@@ -510,16 +510,25 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           ),
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
-              final bool hudStacks = constraints.maxWidth < 310.0;
+              final double effectiveTextScale =
+                  MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
+              final bool hudStacks =
+                  constraints.maxWidth < 310.0 || effectiveTextScale > 1.35;
+              final double extraTextChrome =
+                  ((effectiveTextScale - 1.0).clamp(0.0, 2.5)) * 28.0;
               final double reservedVerticalChrome =
-                  hudStacks ? 286.0 : (isTablet ? 260.0 : 240.0);
+                  (hudStacks ? 286.0 : (isTablet ? 260.0 : 240.0)) +
+                      extraTextChrome;
+              final double minBoardSide =
+                  effectiveTextScale > 1.6 ? 150.0 : 170.0;
               final double maxBoardH = math.max(
-                170.0,
+                minBoardSide,
                 constraints.maxHeight - reservedVerticalChrome,
               );
               final double maxBoardW = constraints.maxWidth;
-              final double boardSize =
-                  math.min(maxBoardW, maxBoardH).clamp(170.0, maxBoardLimit);
+              final double boardSize = math
+                  .min(maxBoardW, maxBoardH)
+                  .clamp(minBoardSide, maxBoardLimit);
 
               return Column(
                 children: <Widget>[
@@ -550,6 +559,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   // Reserved calm feedback slot (zero layout jump!)
                   SizedBox(
                     height: 34,
+                    width: double.infinity,
                     child: Center(
                       child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 220),
@@ -564,7 +574,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   const SizedBox(height: 12),
 
                   // Bottom 3D tactile action dock (İpucu · Geri Al · Sıfırla)
-                  _buildActionDock(compact: false),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _buildActionDock(compact: false),
+                  ),
 
                   const Spacer(flex: 3),
                 ],
@@ -704,39 +717,39 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   Widget _buildFeedbackSlot({required bool showLevelOneHint}) {
     if (_toastMessage != null) {
-      return Container(
+      return FittedBox(
         key: ValueKey<String>('toast_$_toastMessage'),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: _toastIsWarmAccent
-              ? DotsColors.goldBadgeBg
-              : DotsColors.pillSurface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
             color: _toastIsWarmAccent
-                ? DotsColors.hintGlow.withOpacity(0.5)
-                : DotsColors.pillBorder,
-            width: 1.2,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              _toastIsWarmAccent
-                  ? Icons.auto_awesome_rounded
-                  : Icons.info_outline_rounded,
-              size: 15,
+                ? DotsColors.goldBadgeBg
+                : DotsColors.pillSurface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
               color: _toastIsWarmAccent
-                  ? DotsColors.goldBadgeInk
-                  : DotsColors.inkSecondary,
+                  ? DotsColors.hintGlow.withOpacity(0.5)
+                  : DotsColors.pillBorder,
+              width: 1.2,
             ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                _toastIsWarmAccent
+                    ? Icons.auto_awesome_rounded
+                    : Icons.info_outline_rounded,
+                size: 15,
+                color: _toastIsWarmAccent
+                    ? DotsColors.goldBadgeInk
+                    : DotsColors.inkSecondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
                 _toastMessage!,
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: DotsTypography.body(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
@@ -745,23 +758,25 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       : DotsColors.inkPrimary,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
     if (showLevelOneHint) {
-      return Text(
-        DotsCopy.levelOnePrompt,
+      return FittedBox(
         key: const ValueKey<String>('level_one_prompt'),
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: DotsTypography.body(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w700,
-          color: DotsColors.inkSecondary,
+        fit: BoxFit.scaleDown,
+        child: Text(
+          DotsCopy.levelOnePrompt,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          style: DotsTypography.body(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: DotsColors.inkSecondary,
+          ),
         ),
       );
     }

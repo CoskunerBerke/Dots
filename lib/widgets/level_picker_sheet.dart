@@ -225,48 +225,70 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          DotsCopy.levelsTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DotsTypography.display(
-                            fontSize: 23,
-                            color: DotsColors.inkPrimary,
+                  LayoutBuilder(
+                    builder: (
+                      BuildContext context,
+                      BoxConstraints headerConstraints,
+                    ) {
+                      return Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  DotsCopy.levelsTitle,
+                                  maxLines: 1,
+                                  style: DotsTypography.display(
+                                    fontSize: 23,
+                                    color: DotsColors.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: DotsColors.pillSurface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: DotsColors.pillBorder,
-                            width: 1.2,
+                          const SizedBox(width: 10),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: headerConstraints.maxWidth * 0.58,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DotsColors.pillSurface,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: DotsColors.pillBorder,
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Text(
+                                  DotsCopy.completedProgressLabel(
+                                    completedCount,
+                                    totalLevels,
+                                  ),
+                                  maxLines: 1,
+                                  style: DotsTypography.tabular(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: DotsColors.inkSecondary,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          DotsCopy.completedProgressLabel(
-                            completedCount,
-                            totalLevels,
-                          ),
-                          maxLines: 1,
-                          style: DotsTypography.tabular(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: DotsColors.inkSecondary,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),
@@ -333,25 +355,28 @@ class _LevelPickerSheetState extends State<LevelPickerSheet> {
                                       width: 1.2,
                                     ),
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      const Icon(
-                                        Icons.my_location_rounded,
-                                        size: 13.5,
-                                        color: DotsColors.primaryCtaFace,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        '${DotsCopy.jumpToCurrent} ($currentLevel)',
-                                        maxLines: 1,
-                                        style: DotsTypography.body(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        const Icon(
+                                          Icons.my_location_rounded,
+                                          size: 13.5,
                                           color: DotsColors.primaryCtaFace,
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '${DotsCopy.jumpToCurrent} ($currentLevel)',
+                                          maxLines: 1,
+                                          style: DotsTypography.body(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: DotsColors.primaryCtaFace,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -648,13 +673,14 @@ class _SagaLevelTile extends StatelessWidget {
                 ),
               Center(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
                           '$num',
                           maxLines: 1,
                           style: DotsTypography.display(
@@ -665,18 +691,15 @@ class _SagaLevelTile extends StatelessWidget {
                                 : DotsColors.inkMuted.withOpacity(0.75),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 1),
-                      if (!isUnlocked)
-                        Icon(
-                          Icons.lock_outline_rounded,
-                          size: 11.5,
-                          color: DotsColors.inkMuted.withOpacity(0.72),
-                        )
-                      else if (bestTimeSeconds != null)
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
+                        const SizedBox(height: 1),
+                        if (!isUnlocked)
+                          Icon(
+                            Icons.lock_outline_rounded,
+                            size: 11.5,
+                            color: DotsColors.inkMuted.withOpacity(0.72),
+                          )
+                        else if (bestTimeSeconds != null)
+                          Text(
                             DotsCopy.formatDuration(bestTimeSeconds!),
                             maxLines: 1,
                             style: DotsTypography.tabular(
@@ -685,20 +708,20 @@ class _SagaLevelTile extends StatelessWidget {
                               color: DotsColors.inkSecondary,
                               letterSpacing: 0.1,
                             ),
+                          )
+                        else
+                          Text(
+                            '${level.rows}×${level.cols}',
+                            maxLines: 1,
+                            style: DotsTypography.tabular(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: DotsColors.inkMuted,
+                              letterSpacing: 0.1,
+                            ),
                           ),
-                        )
-                      else
-                        Text(
-                          '${level.rows}×${level.cols}',
-                          maxLines: 1,
-                          style: DotsTypography.tabular(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: DotsColors.inkMuted,
-                            letterSpacing: 0.1,
-                          ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

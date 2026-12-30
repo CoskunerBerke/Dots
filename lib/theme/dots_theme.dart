@@ -139,6 +139,8 @@ abstract final class DotsCopy {
   static const String privacyPolicyTitle = 'Gizlilik Politikası';
   static const String closeCta = 'Kapat';
   static const String supportEmail = 'coskunerberke3@gmail.com';
+  static const String privacyPolicyUrl =
+      'https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html';
 
   static const String statTime = 'Süre';
   static const String statBest = 'En İyi';
