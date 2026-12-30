@@ -1,6 +1,6 @@
-# Dots (Connect Games) — App Store & Google Play Yayınlama Rehberi
+# Nokto (Connect Games) — App Store & Google Play Yayınlama Rehberi
 
-Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectgames.dots`) oyununu hem **Apple App Store (iOS / TestFlight)** hem de **Google Play (Android)** mağazalarına yayınlamanız için adım adım hazırlanmıştır.
+Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Nokto** (`com.connectgames.dots`, v1.1.0) oyununu hem **Apple App Store (iOS / TestFlight)** hem de **Google Play (Android)** mağazalarına yayınlamanız için adım adım hazırlanmıştır. Hazır App Store Connect kopyala-yapıştır metinleri için ayrıca [`docs/APP_STORE_SUBMISSION_CHECKLIST.md`](./APP_STORE_SUBMISSION_CHECKLIST.md) dosyasına bakın.
 
 ---
 
@@ -11,7 +11,7 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 - **İhracat Şifreleme Beyanı:** `ios/Runner/Info.plist` içinde `ITSAppUsesNonExemptEncryption = false` tanımlı
 - **Çevrimdışı Paketli Fontlar & Sıfır İnternet İzni:** `assets/fonts/` içinde OFL lisanslı **Fredoka** ve **Nunito** statik `.ttf` dosyaları; Android release manifestinde gereksiz `INTERNET` izni yok
 - **Bulut CI/CD:** `codemagic.yaml` içinde `ios-release` (Mac mini M2 → TestFlight/App Store, Flutter `stable`, Xcode `26`) ve `android-release` (`.aab` & `.apk` → Google Play) hazır
-- **Gizlilik Politikası:** `docs/PRIVACY_POLICY.html` (Türkçe + İngilizce, GitHub Pages'e doğrudan yüklenmeye hazır) + uygulama içi `Nasıl Oynanır → Gizlilik Politikası` ekranı
+- **Gizlilik Politikası ve Destek Sayfası:** `docs/index.html` (Destek URL) ve `docs/PRIVACY_POLICY.html` (Türkçe + İngilizce, GitHub Pages'e doğrudan yüklenmeye hazır) + uygulama içi `Nasıl Oynanır → Gizlilik Politikası` ekranı
 
 ---
 
@@ -20,8 +20,8 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 2. Apple Kimliğinizle giriş yapıp **Enroll Now** (Şimdi Kayıt Ol) adımlarını tamamlayın (yıllık 99 USD).
 3. Hesap onaylandıktan sonra (genellikle 24–48 saat) [App Store Connect](https://appstoreconnect.apple.com) paneline giriş yapın:
    - **Certificates, Identifiers & Profiles → Identifiers** bölümünden `com.connectgames.dots` Bundle ID'sini oluşturun.
-   - **Apps → + → New App** ile **Dots** (iOS, Primary Language: Turkish, Bundle ID: `com.connectgames.dots`, SKU: `connectgames-dots-001`) kaydını açın.
-   - Oluşturulan uygulamanın **App Information → Apple ID** (10 haneli sayı) değerini not edin ve `codemagic.yaml` içindeki `APP_STORE_APPLE_ID: "REPLACE_WITH_APPLE_ID"` alanına tırnak içinde yazın.
+   - **Apps → + → New App** ile **Nokto** (iOS, Primary Language: Turkish, Bundle ID: `com.connectgames.dots`, SKU: `connectgames-dots-001`) kaydını açın.
+   - Oluşturulan uygulamanın **App Information → Apple ID** değeri (`6853873834`) `codemagic.yaml` içindeki `APP_STORE_APPLE_ID` alanında tanımlıdır.
    - **TestFlight → Internal Testing** bölümünden **`Internal Testers`** adında bir test grubu oluşturup kendi Apple Kimliğinizi ekleyin (Codemagic `beta_groups: [Internal Testers]` ile doğrudan bu gruba dağıtır).
 4. **App Store Connect API Key** oluşturun:
    - **Users and Access → Integrations → App Store Connect API → Generate API Key** (Role: **App Manager**).
@@ -48,19 +48,18 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Dots** (`com.connectg
 
 ---
 
-## Adım 3 — Gizlilik Politikasını GitHub Pages ile Ücretsiz Yayınlayın
-Apple ve Google mağaza formları herkese açık bir HTTPS Gizlilik Politikası URL'si ister:
-1. `docs/PRIVACY_POLICY.html` içindeki `support@connectgames.studio` adresini kendi gerçek destek e-postanızla güncelleyin.
-2. Projeyi GitHub'a yeni bir repository olarak gönderin:
+## Adım 3 — Destek ve Gizlilik Sayfalarını GitHub Pages ile Ücretsiz Yayınlayın
+Apple ve Google mağaza formları herkese açık HTTPS Destek ve Gizlilik Politikası URL'leri ister:
+1. `docs/index.html` ve `docs/PRIVACY_POLICY.html` dosyalarındaki geliştirici iletişim adresi (`coskunerberke3@gmail.com`) günceldir.
+2. Projeyi GitHub'a gönderin:
    ```powershell
-   git remote add origin https://github.com/<kullanici-adiniz>/dots.git
-   git branch -M main
    git push -u origin main
    ```
 3. GitHub repo ayarlarından **Settings → Pages → Source: Deploy from a branch (`main` / `/docs`)** seçeneğini etkinleştirin.
-4. ~1 dakika sonra politikanız şu adreste yayında olur:
-   `https://<kullanici-adiniz>.github.io/dots/PRIVACY_POLICY.html`
-5. Bu URL'yi hem App Store Connect hem Google Play Console gizlilik alanlarına yapıştırın.
+4. ~1 dakika sonra sayfalarınız şu adreslerde yayında olur:
+   - **Support URL:** `https://coskunerberke.github.io/Dots/`
+   - **Privacy Policy URL:** `https://coskunerberke.github.io/Dots/PRIVACY_POLICY.html`
+5. Bu URL'leri hem App Store Connect hem Google Play Console alanlarına yapıştırın.
 
 ---
 
@@ -79,8 +78,8 @@ Apple ve Google mağaza formları herkese açık bir HTTPS Gizlilik Politikası 
 ---
 
 ## Adım 5 — iPhone'da TestFlight ile Kurulum ve Mağaza Gönderimi
-1. `ios-release` tamamlandıktan 5–15 dakika sonra App Store Connect → **TestFlight** sekmesinde `1.0.0` sürümü görünür.
-2. iPhone'unuza **TestFlight** uygulamasını indirip **`Internal Testers`** davetiyle **Dots** oyununu anında telefonunuza kurup gerçek haptik, ses ve dokunmatik akışı test edin.
+1. `ios-release` tamamlandıktan 5–15 dakika sonra App Store Connect → **TestFlight** sekmesinde `1.1.0` sürümü görünür.
+2. iPhone'unuza **TestFlight** uygulamasını indirip **`Internal Testers`** davetiyle **Nokto** oyununu anında telefonunuza kurup gerçek haptik, ses ve dokunmatik akışı test edin.
 3. **Mağaza Görselleri & Bilgiler:**
    - **App Store Connect:**
      - **iPhone 6.7" / 6.9"** ekran görüntüleri
