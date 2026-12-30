@@ -68,16 +68,20 @@ workflows:
           STATUS=$?
           set -e
           LATEST_BUILD=$(printf '%s' "$LATEST_BUILD" | tr -d '[:space:]')
+          MIN_BUILD=5
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
           elif grep -qiE "did not find|no builds|not found|empty" "$ERR_FILE"; then
-            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-4}
+            NEXT_BUILD=$MIN_BUILD
           else
             echo "ERROR: Failed to query TestFlight build number (status=$STATUS):" >&2
             cat "$ERR_FILE" >&2
             exit 1
           fi
-          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-4}
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-$MIN_BUILD}
+          if ! [[ "$FLOOR_BUILD" =~ ^[0-9]+$ ]] || [ "$FLOOR_BUILD" -lt "$MIN_BUILD" ]; then
+            FLOOR_BUILD=$MIN_BUILD
+          fi
           if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
             NEXT_BUILD=$FLOOR_BUILD
           fi
@@ -145,16 +149,20 @@ workflows:
           STATUS=$?
           set -e
           LATEST_BUILD=$(printf '%s' "$LATEST_BUILD" | tr -d '[:space:]')
+          MIN_BUILD=5
           if [ $STATUS -eq 0 ] && [[ "$LATEST_BUILD" =~ ^[0-9]+$ ]]; then
             NEXT_BUILD=$((LATEST_BUILD + 1))
           elif grep -qiE "did not find|no builds|not found|no releases|0 builds" "$ERR_FILE"; then
-            NEXT_BUILD=${PROJECT_BUILD_NUMBER:-4}
+            NEXT_BUILD=$MIN_BUILD
           else
             echo "ERROR: Failed to query Google Play build number (status=$STATUS):" >&2
             cat "$ERR_FILE" >&2
             exit 1
           fi
-          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-4}
+          FLOOR_BUILD=${PROJECT_BUILD_NUMBER:-$MIN_BUILD}
+          if ! [[ "$FLOOR_BUILD" =~ ^[0-9]+$ ]] || [ "$FLOOR_BUILD" -lt "$MIN_BUILD" ]; then
+            FLOOR_BUILD=$MIN_BUILD
+          fi
           if [ "$NEXT_BUILD" -lt "$FLOOR_BUILD" ]; then
             NEXT_BUILD=$FLOOR_BUILD
           fi

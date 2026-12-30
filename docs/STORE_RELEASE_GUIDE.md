@@ -22,7 +22,7 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Nokto** (`com.connect
    - **Certificates, Identifiers & Profiles → Identifiers** bölümünden `com.connectgames.dots` Bundle ID'sini oluşturun.
    - **Apps → + → New App** ile **Nokto** (iOS, Primary Language: Turkish, Bundle ID: `com.connectgames.dots`, SKU: `connectgames-dots-001`) kaydını açın.
    - Oluşturulan uygulamanın **App Information → Apple ID** değeri (`6853873834`) `codemagic.yaml` içindeki `APP_STORE_APPLE_ID` alanında tanımlıdır.
-   - **TestFlight → Internal Testing** bölümünden **`Internal Testers`** adında bir test grubu oluşturup kendi Apple Kimliğinizi ekleyin (Codemagic `beta_groups: [Internal Testers]` ile doğrudan bu gruba dağıtır).
+   - **TestFlight → Internal Testing** bölümünden **`Internal Testers`** adında otomatik dağıtım açık bir iç test grubu oluşturup kendi Apple Kimliğinizi ekleyin (App Store Connect, Codemagic üzerinden yüklenen her yeni derlemeyi External Beta Review beklemeden bu iç gruba otomatik olarak sunar).
 4. **App Store Connect API Key** oluşturun:
    - **Users and Access → Integrations → App Store Connect API → Generate API Key** (Role: **App Manager**).
    - **Issuer ID**, **Key ID** ve indirilen `.p8` dosyasını güvenli bir yerde saklayın (`.p8` dosyaları `.gitignore` içindedir, asla GitHub'a göndermeyin).
@@ -31,7 +31,7 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Nokto** (`com.connect
 
 ## Adım 2 — Google Play Console Hesabı ve Android İmza Anahtarı
 1. [Google Play Console](https://play.google.com/console) üzerinden geliştirici hesabı oluşturun (tek seferlik 25 USD).
-2. Yeni uygulama oluşturun: Ad **Dots**, Varsayılan dil **Türkçe**, Tür **Oyun**, Ücretsiz.
+2. Yeni uygulama oluşturun: Ad **Nokto**, Varsayılan dil **Türkçe**, Tür **Oyun**, Ücretsiz.
 3. Windows PowerShell'de tek seferlik Android yükleme anahtarını (keystore) üretin (JDK 17 kurulu değilse Adoptium Temurin 17 kurun):
    ```powershell
    keytool -genkey -v -keystore android/upload-keystore.jks `
@@ -44,7 +44,7 @@ Bu rehber, **Mac bilgisayar olmadan** Windows üzerinden **Nokto** (`com.connect
    - Google Play Developer API, bir uygulama için **ilk `.aab` paketi Google Play Console web arayüzünden (Internal Testing) manuel olarak yüklenmeden** otomatik CI yüklemelerini kabul etmez.
    - İlk imzalı `.aab` dosyasını ister yerelden (`flutter build appbundle --release`), ister Codemagic `android-release` çıktılarından (Artifacts) indirerek Play Console → **Testing → Internal testing** ekranına bir kez manuel yükleyin.
 6. **Google Play Service Account Yetkisi:**
-   - Google Cloud Console'da Service Account JSON anahtarını oluşturduktan sonra Google Play Console → **Users and permissions → Invite new users** bölümünden bu service account e-postasını ekleyin ve **Dots** uygulaması için **Releases (Internal / Testing / Production)** izinlerini açıkça tanımlayın.
+   - Google Cloud Console'da Service Account JSON anahtarını oluşturduktan sonra Google Play Console → **Users and permissions → Invite new users** bölümünden bu service account e-postasını ekleyin ve **Nokto** uygulaması için **Releases (Internal / Testing / Production)** izinlerini açıkça tanımlayın.
 
 ---
 

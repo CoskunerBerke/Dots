@@ -35,7 +35,7 @@ Sakin 500 Bölümlü Sayı Akışı
 500 özgün sayı akışı bulmacasıyla zihnini dinlendir. 2×2’den 7×7’ye dengeli zorluk, pentatonik marimba tınıları, tamamen çevrimdışı ve reklamsız.
 ```
 
-### Description *(1.294 / 4.000 karakter)*
+### Description *(1.211 / 4.000 karakter)*
 ```text
 Nokto, sade kuralları ve akıcı dokunuşuyla zihninizi dinlendiren bir sayı akışı bulmaca oyunudur.
 
@@ -43,7 +43,7 @@ Amaç nettir: 1 numaralı kareden başlayın, tahtadaki tüm boş kareleri doldu
 
 ÖNE ÇIKAN ÖZELLİKLER
 • 500 Özgün ve Doğrulanmış Bölüm: 2×2 başlangıç tahtalarından 7×7 ustalık tahtalarına kadar doğrusal ve dengeli zorluk artışı. Her bölümün matematiksel olarak tek bir çözümü vardır.
-• Akıllı İpucu Sistemi: Sadece tek bir sabit yolu dayatmaz; çizdiğiniz alternatif yol hâlâ çözülebiliyorsa kendi hamlenizden devam eder, çıkmaza girdiyseniz yalnızca hatalı kısmı geri alıp sonraki adımı gösterir.
+• Akıllı İpucu Sistemi: Doğru hamlelerinizi korur, çıkmaza girdiyseniz yalnızca hatalı kısmı geri alıp sonraki adımları gösterir.
 • Sakin Akustik Tasarım: Her bağlantıda uyumlu pentatonik marimba notaları ve hassas dokunsal titreşim geri bildirimi.
 • %100 Çevrimdışı ve Güvenli Kayıt: İnternet bağlantısı veya hesap gerektirmez. Tamamladığınız bölümler, en iyi süreleriniz ve yarım bıraktığınız hamleler cihazınızda yerel olarak saklanır; uygulamayı kapatsanız bile kaldığınız kareden devam edersiniz.
 • iPhone ve iPad Uyumlu: Hem dikey hem yatay ekran yönlerinde net ve rahat oyun alanı.
@@ -51,9 +51,9 @@ Amaç nettir: 1 numaralı kareden başlayın, tahtadaki tüm boş kareleri doldu
 Kısa bir mola ya da akşam dinginliği için: 1’den başlayın, tüm kareleri birleştirin ve akışa katılın.
 ```
 
-### Keywords *(92 / 100 karakter — virgülden sonra boşluk yok, başlık/alt başlık tekrarı yok)*
+### Keywords *(87 karakter · 96 / 100 bayt — virgülden sonra boşluk yok, başlık/alt başlık tekrarı yok)*
 ```text
-bulmaca,zeka,mantık,çizgi,birleştirme,nokta,çevrimdışı,reklamsız,odak,akıl,puzzle,logic,oyun
+bulmaca,zeka,mantık,çizgi,birleştirme,nokta,çevrimdışı,reklamsız,odak,akıl,puzzle,logic
 ```
 
 ### Mağaza Bağlantıları
@@ -136,4 +136,4 @@ Nokto is a 100% offline single-player number-connect puzzle game by Connect Game
 - **Uygulama İkonları (`AppIcon.appiconset`):**
   - 19/19 ikon dosyası mevcut, piksel boyutları `Contents.json` ile birebir eşleşiyor ve tamamı **opak RGB (`color_type=2`, alfa kanalı yok — ITMS-90717 uyumlu)**
 - **Yayın Sürümü ve CI (`codemagic.yaml`):**
-  - `APP_STORE_APPLE_ID = "6853873834"`, `BUNDLE_ID = "com.connectgames.dots"`, `--build-name=1.1.0`, Xcode `26`, `flutter analyze --no-fatal-infos` & `flutter test` kapılı.
+  - `APP_STORE_APPLE_ID = "6853873834"`, `BUNDLE_ID = "com.connectgames.dots"`, `--build-name=1.1.0`, asgari derleme numarası `MIN_BUILD=5` (`1.1.0+5`), Xcode `26`, `flutter analyze --no-fatal-infos` & `flutter test` kapılı.
