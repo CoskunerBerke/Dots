@@ -5,15 +5,16 @@ import 'package:flutter/foundation.dart';
 import '../models/puzzle_models.dart';
 import 'hamiltonian_solver.dart';
 
-/// Computes smart, player-respecting hints for Dots.
+/// Computes smart, player-respecting hints for Nokto (`2x2` through `7x7`).
 ///
 /// Strategy:
 /// 1. O(n) fast path when [currentPath] matches a prefix of [PuzzleLevel.canonicalSolution].
 /// 2. Solves from [currentPath] via [HamiltonianSolver] so creative alternate routes
 ///    are respected rather than forced back onto the canonical path.
 /// 3. If [currentPath] is a dead-end, finds the longest solvable prefix via
-///    binary search with a budget-aware downward scan fallback if [maxNodes] is hit,
-///    returning a rewind suggestion (`requiresRewind: true`) plus the next moves.
+///    binary search with a budget-aware downward scan fallback while capping
+///    total node visits across all probes so even adversarial `6x6`/`7x7` boards
+///    return within milliseconds and always fall back safely to [PuzzleLevel.canonicalSolution].
 class HintEngine {
   const HintEngine._();
 
@@ -21,9 +22,15 @@ class HintEngine {
     PuzzleLevel level,
     List<GridCoord> currentPath, {
     int maxSteps = 3,
-    int maxNodes = HamiltonianSolver.defaultMaxNodes,
+    int? maxNodes,
   }) {
     final clampedMaxSteps = maxSteps < 1 ? 1 : maxSteps;
+    final perProbeBudget =
+        maxNodes ?? HamiltonianSolver.recommendedMaxNodesForLevel(level);
+    var totalBudgetRemaining = maxNodes != null
+        ? math.max(maxNodes * 8, 64)
+        : (level.totalCells > 25 ? 120000 : 300000);
+
     final canonical = level.canonicalSolution;
     final hasValidCanonical = canonical.isNotEmpty &&
         HamiltonianSolver.isValidFullSolution(level, canonical);
@@ -39,14 +46,28 @@ class HintEngine {
       );
     }
 
+    SolverResult runBoundedSolve(List<GridCoord> prefix) {
+      if (totalBudgetRemaining <= 0) {
+        return const SolverResult(
+          solution: null,
+          nodesVisited: 0,
+          hitBudget: true,
+        );
+      }
+      final probeLimit = math.min(perProbeBudget, totalBudgetRemaining);
+      final res = HamiltonianSolver.solveFromPrefix(
+        level,
+        prefix,
+        maxNodes: probeLimit,
+      );
+      totalBudgetRemaining -= res.nodesVisited;
+      return res;
+    }
+
     // Resolve a verified fallback base solution (canonical when present, else solver).
     List<GridCoord>? baseSolution = hasValidCanonical ? canonical : null;
     if (baseSolution == null && HamiltonianSolver.hasValidBoardLayout(level)) {
-      final solvedBase = HamiltonianSolver.solveFromPrefix(
-        level,
-        <GridCoord>[level.startCoord],
-        maxNodes: maxNodes,
-      );
+      final solvedBase = runBoundedSolve(<GridCoord>[level.startCoord]);
       baseSolution = solvedBase.solution;
     }
 
@@ -87,11 +108,7 @@ class HintEngine {
     // 2. Check if the player's creative alternate route is still solvable.
     if (HamiltonianSolver.isValidPrefix(level, currentPath) &&
         currentPath.last != level.endCoord) {
-      final solved = HamiltonianSolver.solveFromPrefix(
-        level,
-        currentPath,
-        maxNodes: maxNodes,
-      );
+      final solved = runBoundedSolve(currentPath);
       if (solved.isSolved) {
         final full = solved.solution!;
         return HintSuggestion(
@@ -129,19 +146,14 @@ class HintEngine {
     // 4. Dead-end: find the longest solvable prefix via binary search, with a
     // budget-aware downward fallback if a mid-point hits maxNodes (since shorter
     // prefixes have larger search trees and may time out while longer solvable
-    // prefixes still fit within maxNodes).
+    // prefixes still fit within budget).
     var loLen = baseMatchLen;
     var loSolution = baseSolution;
     var hiLen = currentPath.length - 1;
 
-    while (loLen < hiLen) {
+    while (loLen < hiLen && totalBudgetRemaining > 0) {
       final mid = (loLen + hiLen + 1) >> 1;
-      final prefix = currentPath.sublist(0, mid);
-      final attempt = HamiltonianSolver.solveFromPrefix(
-        level,
-        prefix,
-        maxNodes: maxNodes,
-      );
+      final attempt = runBoundedSolve(currentPath.sublist(0, mid));
       if (attempt.isSolved) {
         loLen = mid;
         loSolution = attempt.solution!;
@@ -149,15 +161,10 @@ class HintEngine {
         // Proven unsolvable: all longer prefixes are also provably unsolvable.
         hiLen = mid - 1;
       } else {
-        // Indeterminate under budget: scan downward from hiLen so a solvable
-        // longer alternate prefix is never discarded.
-        for (var k = hiLen; k > loLen; k--) {
+        // Indeterminate under budget: scan downward from hiLen while budget remains.
+        for (var k = hiLen; k > loLen && totalBudgetRemaining > 0; k--) {
           if (k == mid) continue;
-          final probe = HamiltonianSolver.solveFromPrefix(
-            level,
-            currentPath.sublist(0, k),
-            maxNodes: maxNodes,
-          );
+          final probe = runBoundedSolve(currentPath.sublist(0, k));
           if (probe.isSolved) {
             loLen = k;
             loSolution = probe.solution!;

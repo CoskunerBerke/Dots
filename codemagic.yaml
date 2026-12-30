@@ -83,7 +83,7 @@ workflows:
           fi
           echo "Using iOS build number: $NEXT_BUILD"
           flutter build ipa --release \
-            --build-name=1.0.0 \
+            --build-name=1.1.0 \
             --build-number="$NEXT_BUILD" \
             --export-options-plist=/Users/builder/export_options.plist
     artifacts:
@@ -160,10 +160,10 @@ workflows:
           fi
           echo "Using Android versionCode: $NEXT_BUILD"
           flutter build appbundle --release \
-            --build-name=1.0.0 \
+            --build-name=1.1.0 \
             --build-number="$NEXT_BUILD"
           flutter build apk --release \
-            --build-name=1.0.0 \
+            --build-name=1.1.0 \
             --build-number="$NEXT_BUILD"
     artifacts:
       - build/app/outputs/bundle/release/*.aab

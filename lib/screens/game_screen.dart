@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../audio/sound_engine.dart';
 import '../engine/game_controller.dart';
+import '../levels/saga_level_repository.dart';
 import '../models/puzzle_models.dart';
+import '../services/storage_factory.dart';
 import '../services/storage_service.dart';
 import '../theme/dots_motion.dart';
 import '../theme/dots_theme.dart';
@@ -19,28 +21,36 @@ import '../widgets/tactile_button.dart';
 import '../widgets/top_hud.dart';
 import '../widgets/victory_overlay.dart';
 
-/// Primary zero-friction playable game screen for Dots.
+/// Primary zero-friction playable game screen for Nokto's 1 → 500 Saga.
 ///
-/// Launches directly onto the interactive board (no splash or logo gate),
-/// orchestrating lifecycle timer pause/resume, `SoundEngine` event routing,
-/// calm feedback toasts, responsive portrait & landscape layouts, modal sheets,
-/// and the victory celebration sequence.
+/// Supports zero-flash pre-hydrated boot (starting directly on the player's
+/// saved level & mid-level path), ACID reboot-safe persistence on lifecycle
+/// transitions, `SoundEngine` event routing, calm feedback toasts, responsive
+/// portrait & landscape layouts, paginated 500-level Saga sheet, and victory
+/// celebration sequence.
 class GameScreen extends StatefulWidget {
   const GameScreen({
     super.key,
+    this.repository,
     this.controller,
     this.storage,
+    this.initialProgress,
     this.soundEngine,
-    this.initialCampaignIndex,
+    this.initialLevelNumber,
     this.autoStartTimer = true,
     this.enableAmbientAnimations = true,
     this.showStudioSplash = false,
-  });
+  }) : assert(
+          controller != null || repository != null,
+          'Either controller or repository must be provided to GameScreen',
+        );
 
+  final SagaLevelRepository? repository;
   final GameController? controller;
   final StorageService? storage;
+  final LevelProgress? initialProgress;
   final SoundEngine? soundEngine;
-  final int? initialCampaignIndex;
+  final int? initialLevelNumber;
   final bool autoStartTimer;
   final bool enableAmbientAnimations;
   final bool showStudioSplash;
@@ -52,6 +62,7 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   late final GameController _controller;
   late final bool _ownsController;
+  StorageService? _ownedStorage;
   late final SoundEngine _soundEngine;
   late final bool _ownsSoundEngine;
 
@@ -68,7 +79,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   bool _wasTimerRunningBeforeSheet = false;
   bool _isAppForeground = true;
   bool _wasTimerRunningBeforeBackground = false;
-  bool _userInteractedOrSelectedLevel = false;
   bool _handlingVictoryAction = false;
   late bool _showingSplash;
   bool _shouldStartTimerAfterSplash = false;
@@ -84,17 +94,26 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       _ownsController = false;
       _shouldStartTimerAfterSplash = _controller.isTimerRunning;
     } else {
+      final StorageService storage;
+      if (widget.storage != null) {
+        storage = widget.storage!;
+      } else {
+        storage = createDefaultStorageService();
+        _ownedStorage = storage;
+      }
       _controller = GameController(
-        storage: widget.storage ?? SharedPreferencesStorageService(),
-        initialCampaignIndex: widget.initialCampaignIndex ?? 0,
+        repository: widget.repository!,
+        storage: storage,
+        initialProgress: widget.initialProgress,
+        initialLevelNumber: widget.initialLevelNumber,
         autoStartTimer: widget.autoStartTimer,
       );
       _ownsController = true;
       _shouldStartTimerAfterSplash = widget.autoStartTimer;
     }
 
-    // Keep the timer paused at 00:00 while the Connect Games studio splash is
-    // showing so the player never lands on Level 1 with elapsed time already ticking.
+    // Keep the timer paused while the Connect Games studio splash is showing
+    // so the player never starts with elapsed time already ticking.
     if (_showingSplash) {
       _controller.pauseTimer();
     }
@@ -117,7 +136,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _eventSub = _controller.events.listen(_onMoveEvent);
     _snapshotPreviousBest();
 
-    if (_ownsController) {
+    // Only hydrate asynchronously when initialProgress was not pre-loaded in main().
+    if (_ownsController && widget.initialProgress == null) {
       unawaited(_hydrateProgress());
     }
   }
@@ -131,6 +151,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _controller.removeListener(_onControllerUpdated);
     if (_ownsController) {
       _controller.dispose();
+    }
+    if (_ownedStorage != null) {
+      unawaited(_ownedStorage!.close());
     }
     if (_ownsSoundEngine) {
       unawaited(_soundEngine.dispose());
@@ -161,6 +184,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               (_isSheetOpen && _wasTimerRunningBeforeSheet);
         }
         _controller.pauseTimer();
+        // Flush exact mid-level path & elapsed timer immediately so app kill
+        // or device reboot resumes right on the player's current cell.
+        unawaited(_controller.persistInProgressNow());
     }
   }
 
@@ -186,29 +212,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     await _controller.loadProgress();
     if (!mounted) return;
     _syncSoundSettings();
-
-    // Auto-resume highest unlocked level on returning launches only when the
-    // caller did not pin an initial level, no sheet is open, and the player
-    // has not interacted or manually selected a level yet.
-    if (!_userInteractedOrSelectedLevel &&
-        !_isSheetOpen &&
-        widget.initialCampaignIndex == null &&
-        _controller.mode == GameMode.campaign &&
-        _controller.path.length == 1 &&
-        !_controller.isCompleted) {
-      final int highest = _controller.progress.highestUnlockedCampaignLevel(
-        _controller.campaignLevelCount,
-      );
-      final int targetIndex =
-          (highest - 1).clamp(0, _controller.campaignLevelCount - 1);
-      if (targetIndex != _controller.campaignIndex) {
-        _controller.loadCampaignLevel(targetIndex);
-        if (_showingSplash || !_isAppForeground || _isSheetOpen) {
-          _controller.pauseTimer();
-        }
-      }
+    if (_showingSplash || !_isAppForeground || _isSheetOpen) {
+      _controller.pauseTimer();
     }
-
     if (!_controller.isCompleted) {
       _snapshotPreviousBest();
     }
@@ -220,21 +226,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   void _snapshotPreviousBest() {
-    if (_controller.mode == GameMode.campaign) {
-      _previousBestTime = _controller.progress.bestTimeForCampaignLevel(
-        _controller.level.levelNumber,
-      );
-    } else {
-      _previousBestTime = null;
-    }
+    _previousBestTime =
+        _controller.progress.bestTimeForLevel(_controller.currentLevelNumber);
   }
 
   void _onControllerUpdated() {
     if (!mounted) return;
     _syncSoundSettings();
-    if (_controller.path.length > 1) {
-      _userInteractedOrSelectedLevel = true;
-    }
     if (!_controller.isCompleted) {
       _snapshotPreviousBest();
     }
@@ -247,7 +245,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
     switch (event.type) {
       case MoveEventType.wrongOrder:
-        _userInteractedOrSelectedLevel = true;
         final int expected =
             event.expectedCheckpoint ?? _controller.nextExpectedCheckpoint;
         _showCalmToast(
@@ -255,10 +252,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           warmAccent: false,
         );
       case MoveEventType.reachedEndIncomplete:
-        _userInteractedOrSelectedLevel = true;
         _showCalmToast(DotsCopy.fillAllCells, warmAccent: true);
       case MoveEventType.hintApplied:
-        _userInteractedOrSelectedLevel = true;
         final String copy = event.stepsChanged > 0
             ? DotsCopy.hintRewound
             : DotsCopy.hintApplied;
@@ -280,11 +275,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           _showVictoryOverlay = false;
         });
       case MoveEventType.levelWon:
-        _userInteractedOrSelectedLevel = true;
         _clearToast();
-        final bool beatRecord = _controller.mode == GameMode.campaign &&
-            (_previousBestTime == null ||
-                _controller.elapsedSeconds < _previousBestTime!);
+        final bool beatRecord = _previousBestTime == null ||
+            _controller.elapsedSeconds < _previousBestTime!;
         _victoryDelayTimer?.cancel();
         _victoryDelayTimer = Timer(DotsMotion.winModalDelay, () {
           if (!mounted || !_controller.isCompleted) return;
@@ -296,7 +289,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       case MoveEventType.stepForward:
       case MoveEventType.stepBack:
       case MoveEventType.checkpointHit:
-        _userInteractedOrSelectedLevel = true;
       case MoveEventType.blocked:
         break;
     }
@@ -330,7 +322,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _soundEngine.soundEnabled = next;
     unawaited(_controller.setSoundEnabled(next));
     if (next) {
-      unawaited(_soundEngine.playStep(1));
+      unawaited(_soundEngine.playStep(2));
     }
   }
 
@@ -355,15 +347,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       builder: (BuildContext sheetContext) {
         return LevelPickerSheet(
           controller: _controller,
-          onSelectCampaign: (int index) {
+          onSelectLevel: (int levelNumber) {
             selectedNewLevel = true;
-            _userInteractedOrSelectedLevel = true;
-            _controller.loadCampaignLevel(index);
-          },
-          onStartEndless: (int gridSize) {
-            selectedNewLevel = true;
-            _userInteractedOrSelectedLevel = true;
-            _controller.startEndlessLevel(gridSize: gridSize);
+            _controller.loadLevel(levelNumber);
           },
         );
       },
@@ -413,18 +399,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void _handleNextLevel() {
     if (_handlingVictoryAction) return;
     _handlingVictoryAction = true;
-    _userInteractedOrSelectedLevel = true;
     _victoryDelayTimer?.cancel();
     setState(() {
       _showVictoryOverlay = false;
     });
-    _controller.nextLevel();
+    final bool advanced = _controller.nextLevel();
+    if (!advanced) {
+      _handlingVictoryAction = false;
+    }
   }
 
   void _handleReplay() {
     if (_handlingVictoryAction) return;
     _handlingVictoryAction = true;
-    _userInteractedOrSelectedLevel = true;
     _victoryDelayTimer?.cancel();
     setState(() {
       _showVictoryOverlay = false;
@@ -432,10 +419,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _controller.replayCurrentLevel();
   }
 
+  void _handleOpenLevelPickerFromVictory() {
+    unawaited(_openLevelPicker());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bool showLevelOneHint = _controller.mode == GameMode.campaign &&
-        _controller.level.levelNumber == 1 &&
+    final bool showLevelOneHint = _controller.currentLevelNumber == 1 &&
         _controller.highestVisitedCheckpoint < 2 &&
         !_controller.isCompleted;
 
@@ -484,6 +474,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 isNewRecord: _isNewRecord,
                 onNextLevel: _handleNextLevel,
                 onReplay: _handleReplay,
+                onOpenLevelPicker: _handleOpenLevelPickerFromVictory,
               ),
 
             // Dream Games-style Connect Games studio splash overlay
@@ -537,9 +528,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                     controller: _controller,
                     boardSize: boardSize,
                     enableAmbientAnimations: widget.enableAmbientAnimations,
-                    onInteractionStart: () {
-                      _userInteractedOrSelectedLevel = true;
-                    },
                   ),
                   const SizedBox(height: 14),
 
@@ -611,9 +599,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       controller: _controller,
                       boardSize: boardSize,
                       enableAmbientAnimations: widget.enableAmbientAnimations,
-                      onInteractionStart: () {
-                        _userInteractedOrSelectedLevel = true;
-                      },
                     ),
                   ),
                   const SizedBox(width: columnGap),

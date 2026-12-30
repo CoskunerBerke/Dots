@@ -1,16 +1,21 @@
 import 'package:dots/engine/game_controller.dart';
-import 'package:dots/levels/campaign_levels.dart';
+import 'package:dots/levels/saga_level_repository.dart';
 import 'package:dots/models/puzzle_models.dart';
 import 'package:dots/services/storage_service.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_levels.dart';
+
 void main() {
-  group('GameController core rules & gestures', () {
+  group('GameController 1-500 Saga rules & gestures', () {
     late GameController controller;
+    late SagaLevelRepository repo;
 
     setUp(() {
+      repo = TestLevels.repo(count: 5);
       controller = GameController(
+        repository: repo,
         storage: InMemoryStorageService(),
         autoStartTimer: false,
       );
@@ -22,15 +27,20 @@ void main() {
 
     test('starts pre-anchored at checkpoint 1 and extends by drag or tap', () {
       final start = controller.level.startCoord;
+      expect(controller.currentLevelNumber, 1);
+      expect(controller.totalLevels, 5);
+      expect(controller.highestUnlockedLevel, 1);
       expect(controller.path, [start]);
       expect(controller.highestVisitedCheckpoint, 1);
       expect(controller.nextExpectedCheckpoint, 2);
       expect(controller.isCompleted, isFalse);
 
-      // Drag from 1 -> (0,1) -> (0,2)[2]
       expect(controller.beginDragAt(start), MoveOutcome.noop);
       expect(controller.dragEnter(const GridCoord(0, 1)), MoveOutcome.advanced);
-      expect(controller.dragEnter(const GridCoord(0, 2)), MoveOutcome.checkpointReached);
+      expect(
+        controller.dragEnter(const GridCoord(0, 2)),
+        MoveOutcome.checkpointReached,
+      );
       controller.endDrag();
 
       expect(controller.path, const [
@@ -41,15 +51,16 @@ void main() {
       expect(controller.highestVisitedCheckpoint, 2);
       expect(controller.nextExpectedCheckpoint, 3);
 
-      // Tap adjacent cell (1,2)[3]
-      expect(controller.tapCell(const GridCoord(1, 2)), MoveOutcome.checkpointReached);
+      expect(
+        controller.tapCell(const GridCoord(1, 2)),
+        MoveOutcome.checkpointReached,
+      );
       expect(controller.highestVisitedCheckpoint, 3);
     });
 
     test('enforces strict checkpoint ordering and emits wrongOrder event', () {
-      // Level 1: 1=(0,0), 4=(1,1)
       expect(controller.tapCell(const GridCoord(1, 0)), MoveOutcome.advanced);
-      final outcome = controller.tapCell(const GridCoord(1, 1)); // checkpoint 4!
+      final outcome = controller.tapCell(const GridCoord(1, 1));
       expect(outcome, MoveOutcome.wrongNumberOrder);
       expect(controller.lastEvent?.type, MoveEventType.wrongOrder);
       expect(controller.lastEvent?.checkpointNumber, 4);
@@ -58,7 +69,6 @@ void main() {
     });
 
     test('allows landing on final checkpoint early, flags empty cells, and blocks further extension', () {
-      // Custom 3x3 level where reaching 3 early is possible:
       final customLevel = PuzzleLevel(
         id: 'early_3',
         levelNumber: 1,
@@ -82,7 +92,7 @@ void main() {
         ],
       );
       final ctrl = GameController(
-        campaignLevels: [customLevel],
+        repository: SagaLevelRepository.fromLevels([customLevel]),
         autoStartTimer: false,
       );
       addTearDown(ctrl.dispose);
@@ -99,19 +109,21 @@ void main() {
       expect(ctrl.reachedEndWithEmptyCells, isTrue);
       expect(ctrl.unfilledCells.length, 4);
       expect(ctrl.lastEvent?.type, MoveEventType.reachedEndIncomplete);
-
-      // Cannot extend past final checkpoint 3!
       expect(ctrl.tapCell(const GridCoord(2, 1)), MoveOutcome.blocked);
 
-      // Backtracking off 3 clears reachedEndWithEmptyCells cleanly.
       expect(ctrl.tapCell(const GridCoord(1, 2)), MoveOutcome.backtracked);
       expect(ctrl.reachedEndWithEmptyCells, isFalse);
     });
 
-    test('completes level when full board is covered and ends on maxNumber', () async {
+    test('completes level, unlocks next sequential level, records best hints, and handles final level', () async {
       final emitted = <MoveEvent>[];
       final sub = controller.events.listen(emitted.add);
       addTearDown(sub.cancel);
+
+      // Level 2 is locked before winning Level 1.
+      expect(controller.isLevelUnlocked(2), isFalse);
+      expect(controller.loadLevel(2), isFalse);
+      expect(controller.currentLevelNumber, 1);
 
       final sol = controller.level.canonicalSolution;
       controller.beginDragAt(sol.first);
@@ -130,42 +142,48 @@ void main() {
       expect(controller.fillProgress, 1.0);
       expect(controller.remainingCellsCount, 0);
       expect(controller.lastEvent?.type, MoveEventType.levelWon);
+      expect(controller.isLevelCompleted(1), isTrue);
+      expect(controller.isLevelUnlocked(2), isTrue);
+      expect(controller.highestUnlockedLevel, 2);
+      expect(controller.progress.currentLevel, 2);
+      expect(controller.progress.inProgress, isNull);
+      expect(controller.progress.bestHintsForLevel(1), 0);
 
       await Future<void>.delayed(Duration.zero);
       expect(emitted.any((e) => e.type == MoveEventType.levelWon), isTrue);
-      expect(controller.progress.isCampaignLevelCompleted(1), isTrue);
+
+      // nextLevel loads unlocked Level 2 cleanly.
+      expect(controller.nextLevel(), isTrue);
+      expect(controller.currentLevelNumber, 2);
+
+      // Final level behavior (Level 5 of 5):
+      expect(controller.loadLevel(5, allowLocked: true), isTrue);
+      expect(controller.isFinalLevel, isTrue);
+      expect(controller.hasNextLevel, isFalse);
+      expect(controller.nextLevel(), isFalse);
     });
 
     test('supports 1-step drag backtrack, 2-step tail backtrack, tap rewind, and prevents accidental full wipe', () {
-      // Build path along Level 1 canonical up to index 6:
-      // (0,0)-(0,1)-(0,2)-(1,2)-(1,1)-(1,0)-(2,0)
       final sol = controller.level.canonicalSolution;
       controller.beginDragAt(sol[0]);
       for (var i = 1; i <= 5; i++) {
         controller.dragEnter(sol[i]);
       }
-      // Head is now (1,0), directly adjacent to path[0]=(0,0)!
-      // Brushing (0,0) during drag must NOT accidentally wipe the entire path!
       expect(controller.dragEnter(const GridCoord(0, 0)), MoveOutcome.blocked);
       expect(controller.path.length, 6);
 
-      // 1-step backtrack onto path[4]=(1,1) works cleanly.
       expect(controller.dragEnter(const GridCoord(1, 1)), MoveOutcome.backtracked);
       expect(controller.path.length, 5);
 
-      // Fast 2-step diagonal backtrack from (1,1) to path[2]=(0,2) works cleanly.
       expect(controller.dragEnter(const GridCoord(0, 2)), MoveOutcome.backtracked);
       expect(controller.path.length, 3);
       controller.endDrag();
 
-      // Tapping an earlier cell (0,0) intentionally rewinds all the way to index 0!
       expect(controller.tapCell(const GridCoord(0, 0)), MoveOutcome.backtracked);
       expect(controller.path, const [GridCoord(0, 0)]);
     });
 
     test('supports fast corner-cutting assist only when bridge is unique, plus straight 2-cell skip', () {
-      // Level 1: 1=(0,0), 2=(0,2), 3=(1,2), 4=(1,1), 5=(2,2)
-      // At (0,0), straight 2-cell skip to (0,2) via (0,1) should succeed!
       controller.beginDragAt(const GridCoord(0, 0));
       final skipOutcome = controller.dragEnter(const GridCoord(0, 2));
       expect(skipOutcome, MoveOutcome.checkpointReached);
@@ -175,10 +193,6 @@ void main() {
         GridCoord(0, 2),
       ]);
 
-      // Now at (0,2), diagonal move to (1,1)[4]:
-      // Bridge b1=(0,1) is ALREADY VISITED!
-      // Bridge b2=(1,2)[3] is valid nextExpected (3), and then (1,1)[4] is valid nextExpected (4)!
-      // Exactly ONE bridge is valid -> corner-cut steps through (1,2) AND (1,1)!
       final cornerOutcome = controller.dragEnter(const GridCoord(1, 1));
       expect(cornerOutcome, MoveOutcome.checkpointReached);
       expect(controller.path, const [
@@ -191,7 +205,6 @@ void main() {
       expect(controller.highestVisitedCheckpoint, 4);
       controller.endDrag();
 
-      // Now test AMBIGUOUS diagonal (2 valid bridges): must be rejected!
       final openLevel = PuzzleLevel(
         id: 'open_3x3',
         levelNumber: 1,
@@ -214,20 +227,18 @@ void main() {
         ],
       );
       final openCtrl = GameController(
-        campaignLevels: [openLevel],
+        repository: SagaLevelRepository.fromLevels([openLevel]),
         autoStartTimer: false,
       );
       addTearDown(openCtrl.dispose);
 
       openCtrl.beginDragAt(const GridCoord(0, 0));
-      // From (0,0) to (1,1), BOTH (0,1) and (1,0) are valid bridges -> ambiguous -> blocked!
       expect(openCtrl.dragEnter(const GridCoord(1, 1)), MoveOutcome.blocked);
       expect(openCtrl.path.length, 1);
       openCtrl.endDrag();
     });
 
     test('groups drag strokes for undo, drops no-op strokes, and allows undoing reset', () {
-      // Stroke 1: drag 3 cells in one stroke
       controller.beginDragAt(const GridCoord(0, 0));
       controller.dragEnter(const GridCoord(0, 1));
       controller.dragEnter(const GridCoord(0, 2));
@@ -236,19 +247,16 @@ void main() {
       expect(controller.path.length, 4);
       expect(controller.canUndo, isTrue);
 
-      // Stroke 2: drag forward then drag back to exact same cell -> no-op stroke!
       controller.beginDragAt(const GridCoord(1, 2));
       controller.dragEnter(const GridCoord(1, 1));
       controller.dragEnter(const GridCoord(1, 2));
       controller.endDrag();
       expect(controller.path.length, 4);
 
-      // Single undo restores all of Stroke 1!
       expect(controller.undo(), isTrue);
       expect(controller.path, const [GridCoord(0, 0)]);
       expect(controller.canUndo, isFalse);
 
-      // Tap forward twice, then Reset, then Undo restores pre-reset path!
       controller.tapCell(const GridCoord(0, 1));
       controller.tapCell(const GridCoord(0, 2));
       expect(controller.reset(), isTrue);
@@ -258,7 +266,6 @@ void main() {
     });
 
     test('requestHint illuminates next steps, consumes them, and rewinds dead-ends automatically', () {
-      // Dead-end on Level 1: (0,0) -> (1,0) -> (2,0)
       controller.tapCell(const GridCoord(1, 0));
       controller.tapCell(const GridCoord(2, 0));
       expect(controller.path.length, 3);
@@ -267,53 +274,79 @@ void main() {
       expect(hint, isNotNull);
       expect(hint!.requiresRewind, isTrue);
       expect(controller.hintsUsed, 1);
-      // Dead-end tail automatically rewound to (0,0)!
       expect(controller.path, const [GridCoord(0, 0)]);
       expect(controller.activeHint?.suggestedNextCells, const [
         GridCoord(0, 1),
         GridCoord(0, 2),
       ]);
 
-      // Following step 1 trims activeHint to remaining step 2.
       controller.tapCell(const GridCoord(0, 1));
       expect(controller.activeHint?.suggestedNextCells, const [GridCoord(0, 2)]);
 
-      // Following step 2 clears activeHint automatically!
       controller.tapCell(const GridCoord(0, 2));
       expect(controller.activeHint, isNull);
 
-      // Deviating from an active hint clears it immediately.
       controller.requestHint(maxSteps: 2);
       expect(controller.activeHint, isNotNull);
-      controller.tapCell(const GridCoord(0, 1)); // backtrack away from suggestion
+      controller.tapCell(const GridCoord(0, 1));
       expect(controller.activeHint, isNull);
     });
 
-    test('navigates campaign levels and transitions seamlessly into Endless Mode', () {
-      expect(controller.mode, GameMode.campaign);
-      expect(controller.campaignIndex, 0);
-      expect(controller.hasNextCampaignLevel, isTrue);
+    test('starts immediately on initialProgress.currentLevel and restores valid inProgress (ignoring corrupt snapshot)', () {
+      final level3 = repo.levelByNumber(3);
+      final validSnap = InProgressSnapshot(
+        levelNumber: 3,
+        path: level3.canonicalSolution.sublist(0, 4),
+        elapsedSeconds: 19,
+        hintsUsed: 2,
+      );
+      final preloaded = LevelProgress(
+        currentLevel: 3,
+        highestUnlockedLevel: 3,
+        completedLevels: const {1, 2},
+        bestTimesSeconds: const {1: 8, 2: 11},
+        inProgress: validSnap,
+      );
 
-      controller.loadCampaignLevel(CampaignLevels.all.length - 1);
-      expect(controller.campaignIndex, 9);
-      expect(controller.level.id, 'campaign_10');
-      expect(controller.hasNextCampaignLevel, isFalse);
+      final resumed = GameController(
+        repository: repo,
+        initialProgress: preloaded,
+        autoStartTimer: false,
+      );
+      addTearDown(resumed.dispose);
 
-      // Advancing past final campaign level starts Endless Mode.
-      controller.nextLevel();
-      expect(controller.mode, GameMode.endless);
-      expect(controller.endlessIndex, 1);
-      expect(controller.level.isValidStructure, isTrue);
+      expect(resumed.currentLevelNumber, 3);
+      expect(resumed.path, level3.canonicalSolution.sublist(0, 4));
+      expect(resumed.elapsedSeconds, 19);
+      expect(resumed.hintsUsed, 2);
+      expect(resumed.highestVisitedCheckpoint, 3);
 
-      controller.startEndlessLevel(gridSize: 5, seed: 9999);
-      expect(controller.level.rows, 5);
-      expect(controller.level.cols, 5);
-      expect(controller.level.seed, 9999);
+      // Corrupt inProgress (diagonal illegal jump) must be safely ignored without
+      // losing currentLevel or unlocked levels!
+      final corruptSnap = InProgressSnapshot(
+        levelNumber: 3,
+        path: const [GridCoord(0, 0), GridCoord(2, 2)],
+        elapsedSeconds: 50,
+        hintsUsed: 3,
+      );
+      final safeCtrl = GameController(
+        repository: repo,
+        initialProgress: preloaded.copyWith(inProgress: corruptSnap),
+        autoStartTimer: false,
+      );
+      addTearDown(safeCtrl.dispose);
+
+      expect(safeCtrl.currentLevelNumber, 3);
+      expect(safeCtrl.highestUnlockedLevel, 3);
+      expect(safeCtrl.path, [level3.startCoord]);
+      expect(safeCtrl.elapsedSeconds, 0);
+      expect(safeCtrl.hintsUsed, 0);
     });
 
     test('manages timer start, pause, resume, and stop on win safely', () {
       fakeAsync((async) {
         final timedCtrl = GameController(
+          repository: repo,
           storage: InMemoryStorageService(),
           autoStartTimer: true,
         );
@@ -334,7 +367,6 @@ void main() {
         async.elapse(const Duration(seconds: 3));
         expect(timedCtrl.elapsedSeconds, 7);
 
-        // Win stops the timer immediately.
         final sol = timedCtrl.level.canonicalSolution;
         for (var i = 1; i < sol.length; i++) {
           timedCtrl.tapCell(sol[i]);

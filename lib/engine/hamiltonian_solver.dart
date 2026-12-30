@@ -42,6 +42,12 @@ class HamiltonianSolver {
   const HamiltonianSolver._();
 
   static const int defaultMaxNodes = 200000;
+  static const int largeBoardMaxNodes = 80000;
+
+  /// Returns a UI-responsive node-visit budget scaled by board size
+  /// (`200k` for `<= 5x5`, `80k` for `6x6` and `7x7`).
+  static int recommendedMaxNodesForLevel(PuzzleLevel level) =>
+      level.totalCells > 25 ? largeBoardMaxNodes : defaultMaxNodes;
 
   /// Validates board dimensions and checkpoint integrity (`1..maxNumber` on
   /// distinct in-bounds coordinates) without requiring [PuzzleLevel.canonicalSolution].
@@ -118,13 +124,14 @@ class HamiltonianSolver {
 
   /// Attempts to complete [prefix] into a full valid Hamiltonian solution.
   ///
-  /// Respects [maxNodes] so even adversarial 5x5/6x6 partial states return
-  /// quickly without hanging.
+  /// Respects [maxNodes] (defaulting to [recommendedMaxNodesForLevel]) so even
+  /// adversarial `6x6`/`7x7` partial states return quickly without hanging.
   static SolverResult solveFromPrefix(
     PuzzleLevel level,
     List<GridCoord> prefix, {
-    int maxNodes = defaultMaxNodes,
+    int? maxNodes,
   }) {
+    final effectiveMaxNodes = maxNodes ?? recommendedMaxNodesForLevel(level);
     if (!isValidPrefix(level, prefix)) {
       return const SolverResult(
         solution: null,
@@ -159,7 +166,7 @@ class HamiltonianSolver {
       );
     }
 
-    final runner = _SolverRunner(level: level, maxNodes: maxNodes);
+    final runner = _SolverRunner(level: level, maxNodes: effectiveMaxNodes);
     return runner.solve(prefix);
   }
 
@@ -168,8 +175,9 @@ class HamiltonianSolver {
   static SolutionCountResult countSolutionsDetailed(
     PuzzleLevel level, {
     int limit = 2,
-    int maxNodes = defaultMaxNodes,
+    int? maxNodes,
   }) {
+    final effectiveMaxNodes = maxNodes ?? recommendedMaxNodesForLevel(level);
     if (limit <= 0 || !hasValidBoardLayout(level)) {
       return const SolutionCountResult(
         count: 0,
@@ -177,7 +185,7 @@ class HamiltonianSolver {
         hitBudget: false,
       );
     }
-    final runner = _SolverRunner(level: level, maxNodes: maxNodes);
+    final runner = _SolverRunner(level: level, maxNodes: effectiveMaxNodes);
     return runner.countAllDetailed(limit);
   }
 
@@ -185,7 +193,7 @@ class HamiltonianSolver {
   static int countSolutions(
     PuzzleLevel level, {
     int limit = 2,
-    int maxNodes = defaultMaxNodes,
+    int? maxNodes,
   }) {
     return countSolutionsDetailed(
       level,

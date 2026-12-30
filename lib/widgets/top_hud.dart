@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../engine/game_controller.dart';
-import '../models/puzzle_models.dart';
 import '../theme/dots_theme.dart';
 import '../theme/dots_tokens.dart';
 
-/// Top bar featuring the clean centered `SEVİYE N` / `SONSUZ #N` tappable
-/// level pill plus compact understated Sound, Haptics, and How-to-Play icons.
+/// Top bar featuring the clean centered `SEVİYE N` tappable level pill plus
+/// compact understated Levels, Help, Sound, and Haptics icons.
 class DotsTopHud extends StatelessWidget {
   const DotsTopHud({
     super.key,
@@ -27,9 +26,8 @@ class DotsTopHud extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String titleText = controller.mode == GameMode.campaign
-        ? DotsCopy.campaignHeader(controller.level.levelNumber)
-        : DotsCopy.endlessHeader(controller.endlessIndex);
+    final String titleText =
+        DotsCopy.levelHeaderText(controller.currentLevelNumber);
 
     final Widget levelPill = Semantics(
       button: true,

@@ -1,12 +1,8 @@
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-
-/// Play mode for Dots.
-enum GameMode {
-  campaign,
-  endless,
-}
 
 /// Immutable zero-indexed board coordinate.
 @immutable
@@ -53,7 +49,7 @@ class GridCoord {
   String toString() => '($row,$col)';
 }
 
-/// Immutable definition of a Dots Hamiltonian Path puzzle level.
+/// Immutable definition of a Nokto Hamiltonian Path puzzle level.
 @immutable
 class PuzzleLevel {
   PuzzleLevel({
@@ -63,8 +59,8 @@ class PuzzleLevel {
     required this.cols,
     required Map<GridCoord, int> checkpoints,
     required List<GridCoord> canonicalSolution,
+    this.difficulty = 1,
     this.title,
-    this.seed,
   })  : checkpoints = UnmodifiableMapView<GridCoord, int>(
           Map<GridCoord, int>.of(checkpoints),
         ),
@@ -76,14 +72,81 @@ class PuzzleLevel {
             ? 0
             : checkpoints.values.reduce((a, b) => a > b ? a : b);
 
+  /// Parses a compact JSON level entry from `assets/levels/levels_500.json`:
+  /// `{"n": 1, "r": 2, "c": 2, "d": 1, "cp": [[0, 1], [1, 2], [3, 3]], "sol": [0, 1, 3, 2]}`
+  factory PuzzleLevel.fromCompactJson(Map<String, dynamic> json) {
+    final levelNumber = json['n'];
+    final rows = json['r'];
+    final cols = json['c'];
+    final difficulty = json['d'];
+    final rawCheckpoints = json['cp'];
+    final rawSolution = json['sol'];
+
+    if (levelNumber is! int ||
+        levelNumber < 1 ||
+        rows is! int ||
+        rows < 2 ||
+        cols is! int ||
+        cols < 2 ||
+        difficulty is! int ||
+        rawCheckpoints is! List<Object?> ||
+        rawSolution is! List<Object?>) {
+      throw FormatException('Invalid compact PuzzleLevel entry: $json');
+    }
+
+    final totalCells = rows * cols;
+    final checkpoints = <GridCoord, int>{};
+    for (final entry in rawCheckpoints) {
+      if (entry is! List<Object?> || entry.length != 2) {
+        throw FormatException('Invalid checkpoint entry in level $levelNumber');
+      }
+      final cellIdx = entry[0];
+      final cpNum = entry[1];
+      if (cellIdx is! int ||
+          cpNum is! int ||
+          cellIdx < 0 ||
+          cellIdx >= totalCells ||
+          cpNum < 1) {
+        throw FormatException(
+          'Out-of-range checkpoint in level $levelNumber: $entry',
+        );
+      }
+      final coord = GridCoord.fromIndex(cellIdx, cols);
+      if (checkpoints.containsKey(coord)) {
+        throw FormatException('Duplicate checkpoint coord in level $levelNumber');
+      }
+      checkpoints[coord] = cpNum;
+    }
+
+    final solution = <GridCoord>[];
+    for (final cellIdx in rawSolution) {
+      if (cellIdx is! int || cellIdx < 0 || cellIdx >= totalCells) {
+        throw FormatException(
+          'Invalid solution cell index in level $levelNumber: $cellIdx',
+        );
+      }
+      solution.add(GridCoord.fromIndex(cellIdx, cols));
+    }
+
+    return PuzzleLevel(
+      id: 'saga_$levelNumber',
+      levelNumber: levelNumber,
+      rows: rows,
+      cols: cols,
+      difficulty: difficulty,
+      checkpoints: checkpoints,
+      canonicalSolution: solution,
+    );
+  }
+
   final String id;
   final int levelNumber;
   final String? title;
   final int rows;
   final int cols;
+  final int difficulty;
   final Map<GridCoord, int> checkpoints;
   final List<GridCoord> canonicalSolution;
-  final int? seed;
   final int maxNumber;
   final Map<int, GridCoord> _coordByNumber;
 
@@ -119,7 +182,7 @@ class PuzzleLevel {
     }
     for (var n = 1; n <= maxNumber; n++) {
       final coord = _coordByNumber[n];
-      if (coord == null || !isInBounds(coord)) {
+      if (coord == null || !isInBounds(coord) || checkpoints[coord] != n) {
         return false;
       }
     }
@@ -160,7 +223,7 @@ class PuzzleLevel {
           title == other.title &&
           rows == other.rows &&
           cols == other.cols &&
-          seed == other.seed &&
+          difficulty == other.difficulty &&
           mapEquals(checkpoints, other.checkpoints) &&
           listEquals(canonicalSolution, other.canonicalSolution);
 
@@ -171,7 +234,7 @@ class PuzzleLevel {
         title,
         rows,
         cols,
-        seed,
+        difficulty,
         Object.hashAllUnordered(
           checkpoints.entries.map((e) => Object.hash(e.key, e.value)),
         ),
@@ -320,63 +383,237 @@ class HintSuggestion {
       );
 }
 
-/// Persisted user progress and settings.
+/// Immutable mid-level state snapshot persisted so players resume on the exact
+/// cell, timer, and hint count after app kill or phone reboot.
+@immutable
+class InProgressSnapshot {
+  InProgressSnapshot({
+    required this.levelNumber,
+    required List<GridCoord> path,
+    required this.elapsedSeconds,
+    required this.hintsUsed,
+  }) : path = List<GridCoord>.unmodifiable(path);
+
+  final int levelNumber;
+  final List<GridCoord> path;
+  final int elapsedSeconds;
+  final int hintsUsed;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'levelNumber': levelNumber,
+        'path': path
+            .map((coord) => <int>[coord.row, coord.col])
+            .toList(growable: false),
+        'elapsedSeconds': elapsedSeconds,
+        'hintsUsed': hintsUsed,
+      };
+
+  String encodePathJson() => jsonEncode(
+        path
+            .map((coord) => <int>[coord.row, coord.col])
+            .toList(growable: false),
+      );
+
+  /// Safely decodes a serialized `[[row, col], ...]` JSON array.
+  /// Returns `null` if malformed or empty.
+  static List<GridCoord>? decodePathJson(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      return _parseCoordList(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Safely decodes an [InProgressSnapshot] from JSON map or JSON string.
+  /// Returns `null` on any malformed, negative, or out-of-range value.
+  static InProgressSnapshot? tryFromJson(Object? raw) {
+    try {
+      final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! Map<Object?, Object?>) {
+        return null;
+      }
+      final levelNumber = decoded['levelNumber'];
+      final elapsedSeconds = decoded['elapsedSeconds'];
+      final hintsUsed = decoded['hintsUsed'];
+      final path = _parseCoordList(decoded['path']);
+
+      if (levelNumber is! int ||
+          levelNumber < 1 ||
+          elapsedSeconds is! int ||
+          elapsedSeconds < 0 ||
+          hintsUsed is! int ||
+          hintsUsed < 0 ||
+          path == null ||
+          path.isEmpty) {
+        return null;
+      }
+
+      return InProgressSnapshot(
+        levelNumber: levelNumber,
+        path: path,
+        elapsedSeconds: elapsedSeconds,
+        hintsUsed: hintsUsed,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<GridCoord>? _parseCoordList(Object? raw) {
+    if (raw is! List<Object?> || raw.isEmpty) {
+      return null;
+    }
+    final result = <GridCoord>[];
+    for (final item in raw) {
+      if (item is! List<Object?> || item.length != 2) {
+        return null;
+      }
+      final r = item[0];
+      final c = item[1];
+      if (r is! int || c is! int || r < 0 || c < 0) {
+        return null;
+      }
+      result.add(GridCoord(r, c));
+    }
+    return result;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InProgressSnapshot &&
+          levelNumber == other.levelNumber &&
+          elapsedSeconds == other.elapsedSeconds &&
+          hintsUsed == other.hintsUsed &&
+          listEquals(path, other.path);
+
+  @override
+  int get hashCode => Object.hash(
+        levelNumber,
+        elapsedSeconds,
+        hintsUsed,
+        Object.hashAll(path),
+      );
+
+  @override
+  String toString() =>
+      'InProgressSnapshot(level=$levelNumber, len=${path.length}, '
+      'elapsed=${elapsedSeconds}s, hints=$hintsUsed)';
+}
+
+/// Persisted user saga progress, mid-level resume snapshot, and settings.
 @immutable
 class LevelProgress {
+  static const int defaultTotalLevels = 500;
+
   LevelProgress({
-    Set<int> completedCampaignLevels = const <int>{},
+    int currentLevel = 1,
+    int highestUnlockedLevel = 1,
+    Set<int> completedLevels = const <int>{},
     Map<int, int> bestTimesSeconds = const <int, int>{},
-    this.endlessCompletedCount = 0,
+    Map<int, int> bestHintsUsed = const <int, int>{},
+    this.inProgress,
     this.soundEnabled = true,
     this.hapticsEnabled = true,
-  })  : completedCampaignLevels = UnmodifiableSetView<int>(
-          Set<int>.of(completedCampaignLevels),
+  })  : currentLevel = currentLevel < 1 ? 1 : currentLevel,
+        highestUnlockedLevel =
+            highestUnlockedLevel < 1 ? 1 : highestUnlockedLevel,
+        completedLevels = UnmodifiableSetView<int>(
+          <int>{for (final n in completedLevels) if (n > 0) n},
         ),
         bestTimesSeconds = UnmodifiableMapView<int, int>(
-          Map<int, int>.of(bestTimesSeconds),
+          <int, int>{
+            for (final entry in bestTimesSeconds.entries)
+              if (entry.key > 0 && entry.value >= 0) entry.key: entry.value,
+          },
+        ),
+        bestHintsUsed = UnmodifiableMapView<int, int>(
+          <int, int>{
+            for (final entry in bestHintsUsed.entries)
+              if (entry.key > 0 && entry.value >= 0) entry.key: entry.value,
+          },
         );
 
-  final Set<int> completedCampaignLevels;
+  final int currentLevel;
+  final int highestUnlockedLevel;
+  final Set<int> completedLevels;
   final Map<int, int> bestTimesSeconds;
-  final int endlessCompletedCount;
+  final Map<int, int> bestHintsUsed;
+  final InProgressSnapshot? inProgress;
   final bool soundEnabled;
   final bool hapticsEnabled;
 
-  bool isCampaignLevelCompleted(int levelNumber) =>
-      completedCampaignLevels.contains(levelNumber);
+  int get completedCount => completedLevels.length;
 
-  int? bestTimeForCampaignLevel(int levelNumber) =>
-      bestTimesSeconds[levelNumber];
-
-  int highestUnlockedCampaignLevel(int totalCampaignLevels) {
-    if (totalCampaignLevels <= 0) {
-      return 1;
-    }
-    var highest = 1;
-    for (final completed in completedCampaignLevels) {
-      if (completed < 1 || completed > totalCampaignLevels) {
-        continue;
-      }
-      if (completed + 1 > highest) {
-        highest = completed + 1;
+  int completedCountInRange(int totalLevels) {
+    if (totalLevels <= 0) return 0;
+    var count = 0;
+    for (final n in completedLevels) {
+      if (n >= 1 && n <= totalLevels) {
+        count++;
       }
     }
-    return highest > totalCampaignLevels ? totalCampaignLevels : highest;
+    return count;
   }
 
+  bool isLevelCompleted(int levelNumber) =>
+      completedLevels.contains(levelNumber);
+
+  /// Computes the monotonic highest unlocked level within `1..totalLevels`,
+  /// ignoring corrupted out-of-range completed entries.
+  int effectiveHighestUnlocked({int totalLevels = defaultTotalLevels}) {
+    if (totalLevels <= 0) {
+      return 1;
+    }
+    var highest = highestUnlockedLevel.clamp(1, totalLevels);
+    for (final completed in completedLevels) {
+      if (completed < 1 || completed > totalLevels) {
+        continue;
+      }
+      final candidate = math.min(totalLevels, completed + 1);
+      if (candidate > highest) {
+        highest = candidate;
+      }
+    }
+    return highest;
+  }
+
+  bool isLevelUnlocked(
+    int levelNumber, {
+    int totalLevels = defaultTotalLevels,
+  }) {
+    if (levelNumber < 1 || levelNumber > totalLevels) {
+      return false;
+    }
+    return levelNumber <= effectiveHighestUnlocked(totalLevels: totalLevels);
+  }
+
+  int? bestTimeForLevel(int levelNumber) => bestTimesSeconds[levelNumber];
+
+  int? bestHintsForLevel(int levelNumber) => bestHintsUsed[levelNumber];
+
   LevelProgress copyWith({
-    Set<int>? completedCampaignLevels,
+    int? currentLevel,
+    int? highestUnlockedLevel,
+    Set<int>? completedLevels,
     Map<int, int>? bestTimesSeconds,
-    int? endlessCompletedCount,
+    Map<int, int>? bestHintsUsed,
+    InProgressSnapshot? inProgress,
+    bool clearInProgress = false,
     bool? soundEnabled,
     bool? hapticsEnabled,
   }) {
     return LevelProgress(
-      completedCampaignLevels:
-          completedCampaignLevels ?? this.completedCampaignLevels,
+      currentLevel: currentLevel ?? this.currentLevel,
+      highestUnlockedLevel: highestUnlockedLevel ?? this.highestUnlockedLevel,
+      completedLevels: completedLevels ?? this.completedLevels,
       bestTimesSeconds: bestTimesSeconds ?? this.bestTimesSeconds,
-      endlessCompletedCount:
-          endlessCompletedCount ?? this.endlessCompletedCount,
+      bestHintsUsed: bestHintsUsed ?? this.bestHintsUsed,
+      inProgress: clearInProgress ? null : (inProgress ?? this.inProgress),
       soundEnabled: soundEnabled ?? this.soundEnabled,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
     );
@@ -386,19 +623,27 @@ class LevelProgress {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is LevelProgress &&
-          setEquals(completedCampaignLevels, other.completedCampaignLevels) &&
+          currentLevel == other.currentLevel &&
+          highestUnlockedLevel == other.highestUnlockedLevel &&
+          setEquals(completedLevels, other.completedLevels) &&
           mapEquals(bestTimesSeconds, other.bestTimesSeconds) &&
-          endlessCompletedCount == other.endlessCompletedCount &&
+          mapEquals(bestHintsUsed, other.bestHintsUsed) &&
+          inProgress == other.inProgress &&
           soundEnabled == other.soundEnabled &&
           hapticsEnabled == other.hapticsEnabled;
 
   @override
   int get hashCode => Object.hash(
-        Object.hashAllUnordered(completedCampaignLevels),
+        currentLevel,
+        highestUnlockedLevel,
+        Object.hashAllUnordered(completedLevels),
         Object.hashAllUnordered(
           bestTimesSeconds.entries.map((e) => Object.hash(e.key, e.value)),
         ),
-        endlessCompletedCount,
+        Object.hashAllUnordered(
+          bestHintsUsed.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+        inProgress,
         soundEnabled,
         hapticsEnabled,
       );

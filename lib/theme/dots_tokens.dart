@@ -14,8 +14,8 @@ class CheckpointColorSet {
   final Color cellTint;
 }
 
-/// Exact warm sunlit parchment & OKLCH-balanced palette tokens from
-/// `docs/DESIGN_RESEARCH.md`.
+/// Exact warm sunlit parchment & OKLCH-balanced 16-color palette tokens for
+/// Nokto (`2×2` through `7×7`, checkpoints `1..16`).
 abstract final class DotsColors {
   // Canvas & ambient clouds
   static const Color canvasWarm = Color(0xFFFCF6E6);
@@ -39,6 +39,13 @@ abstract final class DotsColors {
   static const Color actionBtnDisabled = Color(0xFFEFE8D8);
   static const Color actionBtnDisabledLip = Color(0xFFE2DAC8);
 
+  // Saga picker completion & active states
+  static const Color completedTileFace = Color(0xFFE6EFE2);
+  static const Color completedTileBorder = Color(0xFFB7D2B1);
+  static const Color completedCheckInk = Color(0xFF1B926E);
+  static const Color lockedTileFace = Color(0xFFF1EADC);
+  static const Color lockedTileBorder = Color(0xFFE4DAC6);
+
   // Warm inks (never pure #000000)
   static const Color inkPrimary = Color(0xFF4A3F35);
   static const Color inkSecondary = Color(0xFF6C5F51);
@@ -59,7 +66,9 @@ abstract final class DotsColors {
   static const Color goldBadgeBg = Color(0xFFF8E8BF);
   static const Color goldBadgeInk = Color(0xFF8A5D0A);
 
-  /// 1-indexed checkpoint color sets matching the sunlit warm rainbow.
+  /// 1-indexed 16-checkpoint sunlit rainbow palette (`1..16`, all verified
+  /// >= 3.25:1 WCAG AA Large/Bold white-on-face contrast with uniform ΔL≈0.10
+  /// 3D bottom lips and smooth non-muddy adjacent rainbow transitions).
   static const List<CheckpointColorSet> checkpoints = <CheckpointColorSet>[
     CheckpointColorSet(
       face: Color(0xFFD94145),
@@ -111,9 +120,42 @@ abstract final class DotsColors {
       lip: Color(0xFF274082),
       cellTint: Color(0xFFCCCDD1),
     ), // 10 - Gece Safir
+    CheckpointColorSet(
+      face: Color(0xFF17838B),
+      lip: Color(0xFF0D6268),
+      cellTint: Color(0xFFC5D6CB),
+    ), // 11 - Deniz Petrol
+    CheckpointColorSet(
+      face: Color(0xFF6A8A2A),
+      lip: Color(0xFF4F6A1A),
+      cellTint: Color(0xFFD7D8B6),
+    ), // 12 - Adaçayı Zeytin
+    CheckpointColorSet(
+      face: Color(0xFFC46C22),
+      lip: Color(0xFF9A5013),
+      cellTint: Color(0xFFEAD2B5),
+    ), // 13 - Sıcak Bakır
+    CheckpointColorSet(
+      face: Color(0xFFC94B38),
+      lip: Color(0xFF9E3323),
+      cellTint: Color(0xFFEBCAC1),
+    ), // 14 - Kızıl Kiremit
+    CheckpointColorSet(
+      face: Color(0xFF8F3D73),
+      lip: Color(0xFF6B2855),
+      cellTint: Color(0xFFDFC7C6),
+    ), // 15 - Mürdüm Vişne
+    CheckpointColorSet(
+      face: Color(0xFF465BA8),
+      lip: Color(0xFF304282),
+      cellTint: Color(0xFFCFCDD1),
+    ), // 16 - Gece İndigo
   ];
 
-  /// Safely returns the color set for a 1-indexed checkpoint number.
+  /// Alias exposing the full 16-color checkpoint palette.
+  static const List<CheckpointColorSet> checkpointPalette = checkpoints;
+
+  /// Safely returns the color set for a 1-indexed checkpoint number (`1..16`).
   static CheckpointColorSet checkpoint(int number) {
     if (number <= 1) {
       return checkpoints.first;

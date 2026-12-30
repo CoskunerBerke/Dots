@@ -55,7 +55,7 @@ abstract final class DotsTypography {
       fontSize: fontSize,
       fontWeight: FontWeight.w600,
       color: Colors.white,
-      letterSpacing: isTwoDigit ? -0.5 : 0.0,
+      letterSpacing: isTwoDigit ? -0.6 : 0.0,
       height: 1.0,
       shadows: const <Shadow>[
         Shadow(
@@ -117,7 +117,7 @@ abstract final class DotsTypography {
   }
 }
 
-/// Calm, natural Turkish micro-copy table from `docs/DESIGN_RESEARCH.md`.
+/// Calm, natural Turkish micro-copy table for Nokto's 1 → 500 Saga.
 abstract final class DotsCopy {
   static const String appTitle = 'Nokto';
   static const String studioName = 'Connect Games';
@@ -133,7 +133,7 @@ abstract final class DotsCopy {
   static const String resetLabel = 'Sıfırla';
 
   static const String levelsTitle = 'Bölümler';
-  static const String endlessTitle = 'Sonsuz Mod';
+  static const String jumpToCurrent = 'Kaldığım Yer';
   static const String howToPlayTitle = 'Nasıl Oynanır';
   static const String understoodCta = 'Anladım';
   static const String privacyPolicyTitle = 'Gizlilik Politikası';
@@ -146,10 +146,9 @@ abstract final class DotsCopy {
 
   static const String nextLevelCta = 'Sonraki Bölüm';
   static const String replayCta = 'Tekrar Oyna';
-  static const String enterEndlessCta = 'Sonsuz Moda Geç';
-  static const String nextEndlessCta = 'Yeni Bulmaca';
-  static const String campaignFinaleSubtext =
-      'Tüm bölümleri tamamladın. Sonsuz Mod seni bekliyor.';
+  static const String grandmasterHeadline = '500/500 Ustalık Tamamlandı!';
+  static const String grandmasterSubtext =
+      "Nokto'nun tüm 500 bölümünü başarıyla tamamladın. Muhteşem bir akıştı!";
 
   static const String soundOnTooltip = 'Ses Açık';
   static const String soundOffTooltip = 'Ses Kapalı';
@@ -169,9 +168,13 @@ abstract final class DotsCopy {
 
   static String wrongOrderToast(int expected) => 'Önce $expected sayısına git';
 
-  static String campaignHeader(int levelNumber) => 'SEVİYE $levelNumber';
+  static String levelLockedToast(int unlockLevel) =>
+      "Önce Seviye $unlockLevel'i tamamla";
 
-  static String endlessHeader(int endlessIndex) => 'SONSUZ #$endlessIndex';
+  static String levelHeaderText(int levelNumber) => 'SEVİYE $levelNumber';
+
+  static String completedProgressLabel(int completed, int total) =>
+      '$completed/$total Tamamlandı';
 
   static String victoryHeadline(int seed) {
     final int idx = seed.abs() % victoryHeadlines.length;

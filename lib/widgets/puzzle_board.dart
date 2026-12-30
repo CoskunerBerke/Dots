@@ -1241,7 +1241,11 @@ class _PuzzleBoardPainter extends CustomPainter {
   ) {
     if (path.isEmpty) return;
 
-    final double strokeWidth = cellSize * 0.30;
+    final int gridDim = math.max(controller.level.rows, controller.level.cols);
+    final double strokeRatio = gridDim <= 2
+        ? 0.24
+        : (gridDim == 3 ? 0.28 : (gridDim <= 5 ? 0.30 : 0.32));
+    final double strokeWidth = cellSize * strokeRatio;
     final List<Offset> points = <Offset>[
       for (var i = 0; i < path.length; i++) _cellCenter(origin, cellSize, path[i]),
     ];
@@ -1348,7 +1352,13 @@ class _PuzzleBoardPainter extends CustomPainter {
     PuzzleLevel level,
     Map<GridCoord, int> pathIndexByCoord,
   ) {
-    final double baseTileSize = cellSize * 0.75;
+    final int gridDim = math.max(level.rows, level.cols);
+    final double tileRatio = gridDim <= 2
+        ? 0.62
+        : (gridDim == 3
+            ? 0.72
+            : (gridDim <= 5 ? 0.76 : (gridDim == 6 ? 0.79 : 0.81)));
+    final double baseTileSize = cellSize * tileRatio;
     final double breath = 0.5 + 0.5 * math.sin(ambientPhase * math.pi * 2.0);
     final int nextExpected = controller.nextExpectedCheckpoint;
     final bool isFreshBoard = controller.path.length == 1 && !controller.isCompleted;
@@ -1390,7 +1400,7 @@ class _PuzzleBoardPainter extends CustomPainter {
       final Offset tileCenter = center + Offset(wiggleDx, 0);
       final double tileSize = baseTileSize * scale;
       final double cornerRadius = tileSize * 0.24;
-      final double lipHeight = (tileSize * 0.105).clamp(3.2, 6.0);
+      final double lipHeight = (tileSize * 0.10).clamp(2.2, 6.5);
 
       // Calm breathing guide halo on next expected checkpoint (or tile 1 on fresh board)
       final bool isStartGuide = isFreshBoard && number == 1;
@@ -1526,16 +1536,29 @@ class _PuzzleBoardPainter extends CustomPainter {
       );
       canvas.restore();
 
-      // Crisp centered Fredoka white numeral cached at base size & canvas-scaled
-      final double fontRatio = level.cols <= 3
-          ? 0.45
-          : (level.cols == 4 ? 0.43 : 0.41);
-      final double baseFontSize = (cellSize * fontRatio).clamp(16.0, 44.0);
+      // Crisp centered Fredoka white numeral cached at base size & canvas-scaled.
+      // Auto-scale 2-digit numerals (10..16) so 6x6 and 7x7 tiles keep generous breathing room.
+      final double fontRatio = gridDim <= 2
+          ? 0.36
+          : (gridDim == 3
+              ? 0.44
+              : (gridDim == 4
+                  ? 0.43
+                  : (gridDim == 5 ? 0.42 : (gridDim == 6 ? 0.41 : 0.40))));
+      final double twoDigitFactor = number >= 10 ? 0.83 : 1.0;
+      final double baseFontSize =
+          (cellSize * fontRatio * twoDigitFactor).clamp(13.0, 46.0);
       final TextPainter textPainter = getNumeralPainter(number, baseFontSize);
+      final double maxAllowedWidth = faceRect.width * 0.78;
+      final double fitScale = textPainter.width > maxAllowedWidth &&
+              textPainter.width > 0
+          ? maxAllowedWidth / textPainter.width
+          : 1.0;
+      final double finalScale = scale * fitScale;
       canvas.save();
       canvas.translate(faceRect.center.dx, faceRect.center.dy + 0.5);
-      if ((scale - 1.0).abs() > 0.001) {
-        canvas.scale(scale);
+      if ((finalScale - 1.0).abs() > 0.001) {
+        canvas.scale(finalScale);
       }
       textPainter.paint(
         canvas,

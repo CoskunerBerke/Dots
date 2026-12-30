@@ -5,53 +5,61 @@ import 'dart:math' as math;
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
-import '../levels/campaign_levels.dart';
+import '../levels/saga_level_repository.dart';
 import '../models/puzzle_models.dart';
 import '../services/storage_service.dart';
+import 'hamiltonian_solver.dart';
 import 'hint_engine.dart';
-import 'level_generator.dart';
 
-/// Core [ChangeNotifier] managing active Dots puzzle state, gesture handling,
-/// undo history, smart hints, timer lifecycle, events, and persistence.
+/// Core [ChangeNotifier] managing the 1 → 500 Nokto Saga state, gesture
+/// handling, stroke-grouped undo history, smart hints, accurate timer lifecycle,
+/// semantic events, and ACID mid-level persistence.
 class GameController extends ChangeNotifier {
   GameController({
+    required SagaLevelRepository repository,
     StorageService? storage,
-    List<PuzzleLevel>? campaignLevels,
-    int initialCampaignIndex = 0,
+    LevelProgress? initialProgress,
+    int? initialLevelNumber,
     bool autoStartTimer = true,
     DateTime Function()? now,
-  })  : _storage = storage ?? InMemoryStorageService(),
-        _campaignLevels = List<PuzzleLevel>.unmodifiable(
-          campaignLevels ?? CampaignLevels.all,
-        ),
+  })  : _repository = repository,
+        _storage = storage ?? InMemoryStorageService(),
         _autoStartTimer = autoStartTimer,
+        _explicitInitialLevelNumber = initialLevelNumber,
         _now = now ?? _defaultNow {
-    if (_campaignLevels.isEmpty) {
-      throw ArgumentError('campaignLevels must not be empty');
+    if (initialProgress != null) {
+      _progress = initialProgress;
+      _hasHydrated = true;
     }
-    final clampedIndex =
-        initialCampaignIndex.clamp(0, _campaignLevels.length - 1);
-    _campaignIndex = clampedIndex;
-    _level = _campaignLevels[clampedIndex];
-    _initializeBoardState(resetTimer: true, emitLoadedEvent: false);
+
+    final total = _repository.totalLevels;
+    final startLevelNumber = initialLevelNumber != null
+        ? initialLevelNumber.clamp(1, total)
+        : _progress.currentLevel.clamp(
+            1,
+            _progress.effectiveHighestUnlocked(totalLevels: total),
+          );
+
+    _level = _repository.levelByNumber(startLevelNumber);
+    _initializeBoardState(
+      resetTimer: true,
+      emitLoadedEvent: false,
+      restoreSnapshot: initialProgress?.inProgress,
+    );
   }
 
   static DateTime _defaultNow() => clock.now();
 
+  final SagaLevelRepository _repository;
   final StorageService _storage;
-  final List<PuzzleLevel> _campaignLevels;
   final bool _autoStartTimer;
+  final int? _explicitInitialLevelNumber;
   final DateTime Function() _now;
 
   final StreamController<MoveEvent> _eventController =
       StreamController<MoveEvent>.broadcast();
 
   late PuzzleLevel _level;
-  GameMode _mode = GameMode.campaign;
-  int _campaignIndex = 0;
-  int _endlessIndex = 0;
-  int? _preferredEndlessGridSize;
-
   List<GridCoord> _path = <GridCoord>[];
   final Set<GridCoord> _visitedCells = <GridCoord>{};
   final List<List<GridCoord>> _undoStack = <List<GridCoord>>[];
@@ -69,21 +77,26 @@ class GameController extends ChangeNotifier {
 
   bool _dragActive = false;
   bool _undoPushedInCurrentDrag = false;
+  bool _dragMutatedPath = false;
   GridCoord? _dragLastCoord;
 
   int _eventSeq = 0;
   MoveEvent? _lastEvent;
   LevelProgress _progress = LevelProgress();
   bool _isDisposed = false;
+  bool _hasUserInteracted = false;
 
   // Hydration & serialized save queue state.
   bool _hasHydrated = false;
   bool _loadAttempted = false;
-  bool _hasFlushedToStorage = false;
   Future<void>? _activeLoadFuture;
   final Set<int> _preHydrationCompletedLevels = <int>{};
   final Map<int, int> _preHydrationBestTimes = <int, int>{};
-  int _preHydrationEndlessDelta = 0;
+  final Map<int, int> _preHydrationBestHints = <int, int>{};
+  int? _preHydrationCurrentLevelOverride;
+  int _preHydrationHighestUnlocked = 1;
+  InProgressSnapshot? _preHydrationInProgressOverride;
+  bool _preHydrationInProgressTouched = false;
   bool? _preHydrationSoundOverride;
   bool? _preHydrationHapticsOverride;
 
@@ -93,12 +106,21 @@ class GameController extends ChangeNotifier {
 
   // --- Public Read-Only State ---
 
+  SagaLevelRepository get repository => _repository;
   PuzzleLevel get level => _level;
-  GameMode get mode => _mode;
-  int get campaignIndex => _campaignIndex;
-  int get campaignLevelCount => _campaignLevels.length;
-  List<PuzzleLevel> get campaignLevels => _campaignLevels;
-  int get endlessIndex => _endlessIndex;
+  int get currentLevelNumber => _level.levelNumber;
+  int get totalLevels => _repository.totalLevels;
+  int get highestUnlockedLevel =>
+      _progress.effectiveHighestUnlocked(totalLevels: totalLevels);
+
+  bool isLevelUnlocked(int levelNumber) =>
+      _progress.isLevelUnlocked(levelNumber, totalLevels: totalLevels);
+
+  bool isLevelCompleted(int levelNumber) =>
+      _progress.isLevelCompleted(levelNumber);
+
+  bool get hasNextLevel => _level.levelNumber < totalLevels;
+  bool get isFinalLevel => _level.levelNumber == totalLevels;
 
   List<GridCoord> get path => List<GridCoord>.unmodifiable(_path);
   Set<GridCoord> get visitedCells =>
@@ -115,8 +137,6 @@ class GameController extends ChangeNotifier {
   bool get canUndo => _undoStack.isNotEmpty && !_isCompleted;
   bool get canReset =>
       !_isCompleted && (_path.length > 1 || _activeHint != null);
-  bool get hasNextCampaignLevel =>
-      _mode == GameMode.campaign && _campaignIndex + 1 < _campaignLevels.length;
 
   int get elapsedSeconds => _currentElapsedDuration.inSeconds;
   bool get isTimerRunning =>
@@ -151,8 +171,8 @@ class GameController extends ChangeNotifier {
 
   // --- Persistence & Settings ---
 
-  /// Hydrates [progress] from [StorageService], merging any local wins or
-  /// settings toggled before hydration completed so newer progress is never lost.
+  /// Hydrates [progress] from [StorageService], merging any local wins,
+  /// mid-level progress, or settings toggled before hydration completed.
   Future<void> loadProgress() {
     if (_isDisposed) {
       return Future<void>.value();
@@ -182,11 +202,13 @@ class GameController extends ChangeNotifier {
 
     final hadPendingMutations = _preHydrationCompletedLevels.isNotEmpty ||
         _preHydrationBestTimes.isNotEmpty ||
-        _preHydrationEndlessDelta > 0 ||
+        _preHydrationBestHints.isNotEmpty ||
+        _preHydrationCurrentLevelOverride != null ||
+        _preHydrationInProgressTouched ||
         _preHydrationSoundOverride != null ||
         _preHydrationHapticsOverride != null;
 
-    final mergedCompleted = Set<int>.of(loaded.completedCampaignLevels)
+    final mergedCompleted = Set<int>.of(loaded.completedLevels)
       ..addAll(_preHydrationCompletedLevels);
 
     final mergedBestTimes = Map<int, int>.of(loaded.bestTimesSeconds);
@@ -197,37 +219,92 @@ class GameController extends ChangeNotifier {
       }
     }
 
-    // If a pre-hydration win was never flushed to storage yet, add its delta;
-    // if storage already had it flushed, keep the maximum without double-counting.
-    final mergedEndless = _hasFlushedToStorage
-        ? math.max(
-            loaded.endlessCompletedCount,
-            _progress.endlessCompletedCount,
-          )
-        : loaded.endlessCompletedCount + _preHydrationEndlessDelta;
+    final mergedBestHints = Map<int, int>.of(loaded.bestHintsUsed);
+    for (final entry in _preHydrationBestHints.entries) {
+      final existing = mergedBestHints[entry.key];
+      if (existing == null || entry.value < existing) {
+        mergedBestHints[entry.key] = entry.value;
+      }
+    }
 
+    final mergedHighestUnlocked = math.max(
+      loaded.effectiveHighestUnlocked(totalLevels: totalLevels),
+      _preHydrationHighestUnlocked.clamp(1, totalLevels),
+    );
+    final mergedCurrent = (_preHydrationCurrentLevelOverride ??
+            loaded.currentLevel)
+        .clamp(1, mergedHighestUnlocked);
+    final mergedInProgress = _preHydrationInProgressTouched
+        ? _preHydrationInProgressOverride
+        : loaded.inProgress;
     final mergedSound = _preHydrationSoundOverride ?? loaded.soundEnabled;
     final mergedHaptics = _preHydrationHapticsOverride ?? loaded.hapticsEnabled;
 
     _preHydrationCompletedLevels.clear();
     _preHydrationBestTimes.clear();
-    _preHydrationEndlessDelta = 0;
+    _preHydrationBestHints.clear();
+    _preHydrationCurrentLevelOverride = null;
+    _preHydrationHighestUnlocked = 1;
+    _preHydrationInProgressOverride = null;
+    _preHydrationInProgressTouched = false;
     _preHydrationSoundOverride = null;
     _preHydrationHapticsOverride = null;
     _hasHydrated = true;
 
     _progress = LevelProgress(
-      completedCampaignLevels: mergedCompleted,
+      currentLevel: mergedCurrent,
+      highestUnlockedLevel: mergedHighestUnlocked,
+      completedLevels: mergedCompleted,
       bestTimesSeconds: mergedBestTimes,
-      endlessCompletedCount: mergedEndless,
+      bestHintsUsed: mergedBestHints,
+      inProgress: mergedInProgress,
       soundEnabled: mergedSound,
       hapticsEnabled: mergedHaptics,
     );
+
+    // If the player has not started interacting yet and no explicit initial
+    // level override was passed, restore the persisted level & mid-level path.
+    if (!_isDisposed &&
+        !_hasUserInteracted &&
+        _explicitInitialLevelNumber == null) {
+      final targetLevelNum = _progress.currentLevel.clamp(
+        1,
+        highestUnlockedLevel,
+      );
+      final wasPaused = _isTimerPaused;
+      _level = _repository.levelByNumber(targetLevelNum);
+      _initializeBoardState(
+        resetTimer: true,
+        emitLoadedEvent: true,
+        restoreSnapshot: _progress.inProgress,
+      );
+      if (wasPaused) {
+        _isTimerPaused = true;
+        _stopTimer();
+      }
+    }
+
     _safeNotifyListeners();
 
     if (hadPendingMutations) {
       _scheduleSave();
     }
+  }
+
+  /// Immediately flushes the latest active level, path, elapsed seconds, and
+  /// hint count to persistent storage.
+  ///
+  /// Call from `WidgetsBindingObserver.didChangeAppLifecycleState` on
+  /// `paused` / `inactive` / `detached` so app kills or phone reboots never
+  /// lose mid-puzzle progress.
+  Future<void> persistInProgressNow() {
+    if (_isDisposed) {
+      return Future<void>.value();
+    }
+    if (!_isCompleted) {
+      _updateInProgressState();
+    }
+    return _scheduleSaveAndWait();
   }
 
   Future<void> setSoundEnabled(bool enabled) async {
@@ -260,62 +337,51 @@ class GameController extends ChangeNotifier {
 
   // --- Level Lifecycle ---
 
-  /// Loads a campaign level by 0-based [index].
-  void loadCampaignLevel(int index) {
-    if (_isDisposed) return;
-    if (index < 0 || index >= _campaignLevels.length) {
-      throw RangeError.index(index, _campaignLevels, 'index');
+  /// Loads 1-based Saga [levelNumber] (`1..totalLevels`).
+  ///
+  /// Enforces sequential unlocking unless [allowLocked] is `true`. Returns
+  /// `true` if loaded, or `false` if locked or controller is disposed.
+  bool loadLevel(int levelNumber, {bool allowLocked = false}) {
+    if (_isDisposed) return false;
+    if (levelNumber < 1 || levelNumber > totalLevels) {
+      throw RangeError.range(levelNumber, 1, totalLevels, 'levelNumber');
     }
-    _mode = GameMode.campaign;
-    _campaignIndex = index;
-    _level = _campaignLevels[index];
+    if (!allowLocked && !isLevelUnlocked(levelNumber)) {
+      return false;
+    }
+
+    _hasUserInteracted = true;
+    _level = _repository.levelByNumber(levelNumber);
     _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
+    _updateInProgressState();
+    _scheduleSave();
     _safeNotifyListeners();
+    return true;
   }
 
-  /// Generates and starts a new Endless Mode puzzle.
-  void startEndlessLevel({int? gridSize, int? seed}) {
-    if (_isDisposed) return;
-    _mode = GameMode.endless;
-    _endlessIndex++;
-    if (gridSize != null) {
-      _preferredEndlessGridSize = gridSize;
+  /// Advances to the next sequential Saga level when available and unlocked.
+  bool nextLevel() {
+    if (_isDisposed || !hasNextLevel) {
+      return false;
     }
-    _level = LevelGenerator.generateForEndlessIndex(
-      _endlessIndex,
-      gridSize: gridSize ?? _preferredEndlessGridSize,
-      seed: seed,
-    );
-    _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
-    _safeNotifyListeners();
+    return loadLevel(_level.levelNumber + 1);
   }
 
-  /// Advances to the next campaign level, or enters / continues Endless Mode
-  /// after the final campaign level.
-  void nextLevel() {
-    if (_isDisposed) return;
-    if (_mode == GameMode.campaign) {
-      if (_campaignIndex + 1 < _campaignLevels.length) {
-        loadCampaignLevel(_campaignIndex + 1);
-      } else {
-        startEndlessLevel();
-      }
-    } else {
-      startEndlessLevel(gridSize: _preferredEndlessGridSize);
-    }
-  }
-
-  /// Restarts the currently loaded level from scratch while preserving
-  /// [mode], [campaignIndex], and [endlessIndex].
+  /// Restarts the currently loaded level from scratch while preserving unlock
+  /// records and resetting any saved mid-level snapshot for this level.
   void replayCurrentLevel() {
     if (_isDisposed) return;
+    _hasUserInteracted = true;
     _initializeBoardState(resetTimer: true, emitLoadedEvent: true);
+    _updateInProgressState();
+    _scheduleSave();
     _safeNotifyListeners();
   }
 
   void _initializeBoardState({
     required bool resetTimer,
     required bool emitLoadedEvent,
+    InProgressSnapshot? restoreSnapshot,
   }) {
     final start = _level.startCoord;
     _path = <GridCoord>[start];
@@ -330,11 +396,21 @@ class GameController extends ChangeNotifier {
     _hintsUsed = 0;
     _dragActive = false;
     _undoPushedInCurrentDrag = false;
+    _dragMutatedPath = false;
     _dragLastCoord = null;
+
+    var restoredElapsed = Duration.zero;
+    if (restoreSnapshot != null &&
+        restoreSnapshot.levelNumber == _level.levelNumber &&
+        _isValidRestorableInProgress(restoreSnapshot, _level)) {
+      _applyPathSnapshot(restoreSnapshot.path);
+      _hintsUsed = restoreSnapshot.hintsUsed;
+      restoredElapsed = Duration(seconds: restoreSnapshot.elapsedSeconds);
+    }
 
     if (resetTimer) {
       _stopTimer();
-      _accumulatedElapsed = Duration.zero;
+      _accumulatedElapsed = restoredElapsed;
       _isTimerPaused = false;
       if (_autoStartTimer) {
         _startTimer();
@@ -344,10 +420,26 @@ class GameController extends ChangeNotifier {
     if (emitLoadedEvent) {
       _emitEvent(
         MoveEventType.levelLoaded,
-        coord: start,
-        checkpointNumber: 1,
+        coord: _path.last,
+        checkpointNumber: _highestVisitedCheckpoint,
       );
     }
+  }
+
+  bool _isValidRestorableInProgress(
+    InProgressSnapshot snapshot,
+    PuzzleLevel level,
+  ) {
+    if (snapshot.path.length <= 1 || snapshot.path.length > level.totalCells) {
+      return false;
+    }
+    if (!HamiltonianSolver.isValidPrefix(level, snapshot.path)) {
+      return false;
+    }
+    if (HamiltonianSolver.isValidFullSolution(level, snapshot.path)) {
+      return false;
+    }
+    return true;
   }
 
   // --- Timer Lifecycle ---
@@ -394,7 +486,10 @@ class GameController extends ChangeNotifier {
 
   void _scheduleNextSecondTick() {
     _timer?.cancel();
-    if (_isDisposed || _isCompleted || _isTimerPaused || _timerStartedAt == null) {
+    if (_isDisposed ||
+        _isCompleted ||
+        _isTimerPaused ||
+        _timerStartedAt == null) {
       _timer = null;
       return;
     }
@@ -425,13 +520,6 @@ class GameController extends ChangeNotifier {
   // --- Drag & Tap Interactions ---
 
   /// Starts a drag gesture on [coord].
-  ///
-  /// - Touching the current path head (including checkpoint `1` at start)
-  ///   anchors the drag cleanly without mutating the path.
-  /// - Touching an earlier cell on the path rewinds directly to that cell and
-  ///   continues dragging from there.
-  /// - Touching an orthogonally adjacent cell to the current head immediately
-  ///   anchors and advances into it.
   MoveOutcome beginDragAt(GridCoord coord) {
     if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
       _finishCurrentStroke();
@@ -439,8 +527,10 @@ class GameController extends ChangeNotifier {
     }
 
     _finishCurrentStroke();
+    _hasUserInteracted = true;
     _ensureTimerStarted();
     _undoPushedInCurrentDrag = false;
+    _dragMutatedPath = false;
     _dragLastCoord = coord;
 
     if (coord == _path.last) {
@@ -464,13 +554,6 @@ class GameController extends ChangeNotifier {
   }
 
   /// Continues an active drag gesture as the pointer enters [coord].
-  ///
-  /// Supports:
-  /// - 1-step smooth backtracking onto `path[length - 2]`
-  /// - Fast 2-step backtracking along the immediate tail without accidental
-  ///   full-board wipes when brushing past earlier path segments
-  /// - Fast corner-cutting assist across diagonals when a unique legal bridge exists
-  /// - Fast straight-line 2-cell skip when the intermediate cell is uniquely legal
   MoveOutcome dragEnter(GridCoord coord) {
     if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
       return MoveOutcome.blocked;
@@ -483,12 +566,14 @@ class GameController extends ChangeNotifier {
     if (!_dragActive) {
       if (coord == _path.last) {
         _dragActive = true;
+        _hasUserInteracted = true;
         _ensureTimerStarted();
         return MoveOutcome.noop;
       }
       if (_path.last.isOrthogonallyAdjacentTo(coord) &&
           !_visitedCells.contains(coord)) {
         _dragActive = true;
+        _hasUserInteracted = true;
         _ensureTimerStarted();
         return _attemptSingleForwardStep(coord, isDrag: true);
       }
@@ -544,8 +629,6 @@ class GameController extends ChangeNotifier {
         return _executeTwoStepForward(bridge, coord, isDrag: true);
       }
 
-      // If neither bridge works because target is a wrong checkpoint, surface
-      // wrongNumberOrder when a bridge is otherwise legal so the user gets guidance.
       final wrongOrderOutcome = _checkBridgesWrongOrder(<GridCoord>[b1, b2], coord);
       if (wrongOrderOutcome != null) {
         return wrongOrderOutcome;
@@ -576,22 +659,25 @@ class GameController extends ChangeNotifier {
     return MoveOutcome.blocked;
   }
 
-  /// Finalizes the current drag stroke.
+  /// Finalizes the current drag stroke and persists mid-level progress.
   void endDrag() {
     if (_isDisposed) return;
+    final shouldPersist = _dragMutatedPath && !_isCompleted;
     _finishCurrentStroke(notifyOnCleanup: true);
+    if (shouldPersist) {
+      _updateInProgressState();
+      _scheduleSave();
+    }
   }
 
   /// Handles a single tap on [coord].
-  ///
-  /// - Tapping an earlier cell `path[i]` rewinds cleanly to `i`.
-  /// - Tapping an unvisited cell adjacent to the current head advances by 1 cell.
   MoveOutcome tapCell(GridCoord coord) {
     if (_isDisposed || _isCompleted || !_level.isInBounds(coord)) {
       return MoveOutcome.blocked;
     }
 
     _finishCurrentStroke();
+    _hasUserInteracted = true;
     _ensureTimerStarted();
 
     if (coord == _path.last) {
@@ -600,7 +686,12 @@ class GameController extends ChangeNotifier {
 
     final existingIdx = _path.indexOf(coord);
     if (existingIdx != -1) {
-      return _rewindToIndex(existingIdx, isDrag: false);
+      final out = _rewindToIndex(existingIdx, isDrag: false);
+      if (out == MoveOutcome.backtracked) {
+        _updateInProgressState();
+        _scheduleSave();
+      }
+      return out;
     }
 
     if (_reachedEndWithEmptyCells) {
@@ -610,7 +701,12 @@ class GameController extends ChangeNotifier {
     }
 
     if (_path.last.isOrthogonallyAdjacentTo(coord)) {
-      return _attemptSingleForwardStep(coord, isDrag: false);
+      final out = _attemptSingleForwardStep(coord, isDrag: false);
+      if (!_isCompleted && _isLegalForwardOutcome(out)) {
+        _updateInProgressState();
+        _scheduleSave();
+      }
+      return out;
     }
 
     _emitEvent(MoveEventType.blocked, coord: coord);
@@ -629,10 +725,13 @@ class GameController extends ChangeNotifier {
     if (_undoStack.isEmpty) {
       return false;
     }
+    _hasUserInteracted = true;
     final previous = _undoStack.removeLast();
     final oldLen = _path.length;
     _applyPathSnapshot(previous);
     _activeHint = null;
+    _updateInProgressState();
+    _scheduleSave();
     _emitEvent(
       MoveEventType.stepBack,
       coord: _path.last,
@@ -651,12 +750,15 @@ class GameController extends ChangeNotifier {
     if (_path.length <= 1 && _activeHint == null) {
       return false;
     }
+    _hasUserInteracted = true;
     if (_path.length > 1) {
       _undoStack.add(List<GridCoord>.of(_path));
     }
     final oldLen = _path.length;
     _applyPathSnapshot(<GridCoord>[_level.startCoord]);
     _activeHint = null;
+    _updateInProgressState();
+    _scheduleSave();
     _emitEvent(
       MoveEventType.reset,
       coord: _level.startCoord,
@@ -668,14 +770,15 @@ class GameController extends ChangeNotifier {
 
   /// Computes a smart hint for the current board state.
   ///
-  /// If the player's current tail is a dead-end, automatically rewinds the
-  /// invalid tail to the longest solvable prefix before illuminating the next moves.
+  /// Automatically rewinds invalid dead-end tails before illuminating the next
+  /// moves and persists updated mid-level state.
   HintSuggestion? requestHint({int maxSteps = 3}) {
     if (_isDisposed || _isCompleted) {
       return null;
     }
 
     _finishCurrentStroke();
+    _hasUserInteracted = true;
     _ensureTimerStarted();
 
     final suggestion = HintEngine.computeHint(
@@ -696,6 +799,8 @@ class GameController extends ChangeNotifier {
     }
 
     _activeHint = suggestion;
+    _updateInProgressState();
+    _scheduleSave();
     _emitEvent(
       MoveEventType.hintApplied,
       coord: suggestion.nextCell ?? _path.last,
@@ -717,6 +822,7 @@ class GameController extends ChangeNotifier {
     }
     _dragActive = false;
     _undoPushedInCurrentDrag = false;
+    _dragMutatedPath = false;
     _dragLastCoord = null;
     if (notifyOnCleanup && removedNoOp) {
       _safeNotifyListeners();
@@ -737,6 +843,7 @@ class GameController extends ChangeNotifier {
 
   void _recordUndoSnapshot({required bool isDrag}) {
     if (isDrag) {
+      _dragMutatedPath = true;
       if (!_undoPushedInCurrentDrag) {
         _undoStack.add(List<GridCoord>.of(_path));
         _undoPushedInCurrentDrag = true;
@@ -789,7 +896,6 @@ class GameController extends ChangeNotifier {
     );
     if (firstOutcome != MoveOutcome.advanced &&
         firstOutcome != MoveOutcome.checkpointReached) {
-      // Cannot continue through bridge if bridge ends or fails.
       return false;
     }
 
@@ -942,6 +1048,7 @@ class GameController extends ChangeNotifier {
         _activeHint = null;
         _dragActive = false;
         _undoPushedInCurrentDrag = false;
+        _dragMutatedPath = false;
         _dragLastCoord = null;
         _stopTimer();
         _recordWinProgress();
@@ -1018,36 +1125,84 @@ class GameController extends ChangeNotifier {
             _path.length < _level.totalCells;
   }
 
-  void _recordWinProgress() {
-    final recordedSeconds = elapsedSeconds;
-    if (_mode == GameMode.campaign) {
-      final levelNum = _level.levelNumber;
-      final completed = Set<int>.of(_progress.completedCampaignLevels)
-        ..add(levelNum);
-      final times = Map<int, int>.of(_progress.bestTimesSeconds);
-      final existingBest = times[levelNum];
-      if (existingBest == null || recordedSeconds < existingBest) {
-        times[levelNum] = recordedSeconds;
-      }
-      if (!_hasHydrated) {
-        _preHydrationCompletedLevels.add(levelNum);
-        final pendingBest = _preHydrationBestTimes[levelNum];
-        if (pendingBest == null || recordedSeconds < pendingBest) {
-          _preHydrationBestTimes[levelNum] = recordedSeconds;
-        }
-      }
-      _progress = _progress.copyWith(
-        completedCampaignLevels: completed,
-        bestTimesSeconds: times,
-      );
-    } else {
-      if (!_hasHydrated) {
-        _preHydrationEndlessDelta++;
-      }
-      _progress = _progress.copyWith(
-        endlessCompletedCount: _progress.endlessCompletedCount + 1,
-      );
+  void _updateInProgressState() {
+    final levelNum = _level.levelNumber;
+    final InProgressSnapshot? snapshot = _path.length > 1
+        ? InProgressSnapshot(
+            levelNumber: levelNum,
+            path: _path,
+            elapsedSeconds: elapsedSeconds,
+            hintsUsed: _hintsUsed,
+          )
+        : null;
+
+    if (!_hasHydrated) {
+      _preHydrationCurrentLevelOverride = levelNum;
+      _preHydrationInProgressOverride = snapshot;
+      _preHydrationInProgressTouched = true;
     }
+
+    _progress = _progress.copyWith(
+      currentLevel: levelNum,
+      inProgress: snapshot,
+      clearInProgress: snapshot == null,
+    );
+  }
+
+  void _recordWinProgress() {
+    final levelNum = _level.levelNumber;
+    final recordedSeconds = elapsedSeconds;
+    final recordedHints = _hintsUsed;
+
+    final completed = Set<int>.of(_progress.completedLevels)..add(levelNum);
+    final times = Map<int, int>.of(_progress.bestTimesSeconds);
+    final existingBestTime = times[levelNum];
+    if (existingBestTime == null || recordedSeconds < existingBestTime) {
+      times[levelNum] = recordedSeconds;
+    }
+
+    final hints = Map<int, int>.of(_progress.bestHintsUsed);
+    final existingBestHints = hints[levelNum];
+    if (existingBestHints == null || recordedHints < existingBestHints) {
+      hints[levelNum] = recordedHints;
+    }
+
+    final nextLevelNum = math.min(totalLevels, levelNum + 1);
+    final nextHighestUnlocked = math.max(
+      _progress.effectiveHighestUnlocked(totalLevels: totalLevels),
+      nextLevelNum,
+    );
+
+    if (!_hasHydrated) {
+      _preHydrationCompletedLevels.add(levelNum);
+      final pendingBestTime = _preHydrationBestTimes[levelNum];
+      if (pendingBestTime == null || recordedSeconds < pendingBestTime) {
+        _preHydrationBestTimes[levelNum] = recordedSeconds;
+      }
+      final pendingBestHints = _preHydrationBestHints[levelNum];
+      if (pendingBestHints == null || recordedHints < pendingBestHints) {
+        _preHydrationBestHints[levelNum] = recordedHints;
+      }
+      _preHydrationHighestUnlocked = math.max(
+        _preHydrationHighestUnlocked,
+        nextHighestUnlocked,
+      );
+      _preHydrationCurrentLevelOverride = nextLevelNum;
+      _preHydrationInProgressOverride = null;
+      _preHydrationInProgressTouched = true;
+    }
+
+    // Advance persisted currentLevel to the newly unlocked next level (and
+    // clear inProgress) so closing the app on the Victory overlay resumes
+    // cleanly on the next level on relaunch.
+    _progress = _progress.copyWith(
+      currentLevel: nextLevelNum,
+      highestUnlockedLevel: nextHighestUnlocked,
+      completedLevels: completed,
+      bestTimesSeconds: times,
+      bestHintsUsed: hints,
+      clearInProgress: true,
+    );
     _scheduleSave();
   }
 
@@ -1089,7 +1244,6 @@ class GameController extends ChangeNotifier {
         final snapshot = _progress;
         try {
           await _storage.saveProgress(snapshot);
-          _hasFlushedToStorage = true;
         } catch (_) {
           // Storage errors must never interrupt gameplay or stall future saves.
         }
